@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foraging"
+version = "0.1.0"
+description = "Foraging behavioral analysis"
+requires-python = ">=3.12"
+dependencies = [
+    "h5py",
+    "numpy",
+    "openpyxl",
+    "pandas",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black",
+    "isort",
+    "marimo",
+    "pytest",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["src/foraging/tests"]
+
+[tool.isort]
+profile = "black"
+
+# Pick up edits to src/foraging in an open notebook: cells that use a changed module
+# are marked stale.
+[tool.marimo.runtime]
+auto_reload = "lazy"

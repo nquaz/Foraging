@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# marimo's saved session output
+__marimo__/
+
+# Data stays out of git; only the folder is kept
+/data/*
+!/data/.gitkeep
+
+# Logs, editor folders, Windows download markers
+*.log
+.idea/
+.vs/
+*:Zone.Identifier

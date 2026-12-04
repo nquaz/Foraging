@@ -1,0 +1,124 @@
+# AGENTS.md
+
+This file provides guidance to agents such as Codex (OpenAI) and Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this repo is
+
+Analysis of behavior and beliefs in a POMDP foraging task: subjects visit boxes with stochastic reward schedules (fast/medium/slow) and receive noisy color cues about time-to-reward.
+
+This is a deliberate rebuild of an earlier codebase (the `foraging` package in XaqLab/Foraging). It starts with data loading only. Everything else is added when an analysis or figure needs it.
+
+## Commands
+
+```bash
+# Create the environment: Python 3.12, this package in editable mode, dev tools
+conda create -n foraging python=3.12
+conda activate foraging
+pip install -e .[dev]
+
+# Run tests
+pytest
+
+# Format
+black src && isort src
+
+# After adding a dependency to pyproject.toml
+pip install -e .[dev]
+
+# Open a notebook in the browser, or run it top to bottom as a script
+marimo edit notebooks/<name>.py
+python notebooks/<name>.py
+```
+
+Dependencies are listed only in `pyproject.toml`.
+
+## Layout
+
+- `src/foraging/`: the package.
+- `src/foraging/tests/`: tests. They build small files in the lab's layout (`write_mat` in `test_data.py`) and never need the real data.
+- `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
+- `data/`: raw data, ignored by git.
+- `docs/agents/`: configuration for the agent skills.
+
+## Data
+
+Raw data is not in git. It goes under `data/`, with the Angelaki-lab files in `data/experiments/angelaki/`. Each subject is two files in that folder:
+
+- `data_<subject>.mat`: MATLAB v7.3 (HDF5) with push events and block parameters
+- `table_<subject>.xlsx`: one row of metadata per block
+
+Vocabulary:
+
+- **Subject**: `dylan`, `marco` and `viktor` are monkeys. `humans` is all human participants together.
+- **Session**: a date (YYYYMMDD) for monkeys, a participant number for `humans`.
+- **Block**: a run with fixed schedules and stimulus settings, identified by subject, session and block number.
+- **Push**: one press of a box. It is the row of every table so far.
+- **Box position** is where a box is (`S`, `NE`, `NW`). **Box** is its label by schedule rank within the block (`fast`, `medium`, `slow`). The mapping changes from block to block.
+- **Schedule**: a box's mean time to reward, in seconds. **Shape**: the gamma shape of that distribution (1 is exponential).
+- **Kappa**: the stimulus parameter of a block. **Stimulus reliability** is its label (`low`, `medium`, `high`), assigned per subject. Kappa is -1 when no visual stimulus was shown, and the label is then `none`.
+
+## Architecture
+
+`src/foraging/data.py` is the only module.
+
+- **`load_data(folder)`** returns `(pushes, issues)` for every subject in the folder.
+- **`pushes`** has one row per push and a plain index. `BLOCK = ["subject", "session", "block"]` identifies a block. `box` and `stimulus reliability` are ordered categoricals. The module docstring describes every column.
+- **`issues`** has one row per problem found in a block. Every block in the files is either in `pushes` or listed in `issues` as skipped. A sheet row with no block in the mat file is listed as missing.
+- **`exclude(pushes)`** returns `(pushes, exclusions)`. It applies the criteria that decide what goes into an analysis: a block needs at least 10 pushes and a standard schedule set (7/14/21 or 15/21/35), and a push more than 60 s after the previous one is removed. `exclusions` has one row per block and criterion. `load_data` never applies it, and it does not recompute the derived columns.
+- **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). Call it again after removing or merging pushes.
+
+Rules the loader follows, which changes to it must keep:
+
+- The sheet is the source of truth. Every block parameter comes from it. A block is skipped when the sheet has no row for it, when the row lacks schedules, kappa or shape, or when the mat file's own record of one of them differs from the sheet.
+- Nothing is guessed or dropped silently. A value that cannot be determined is missing. A block that cannot be loaded is skipped and listed with the reason.
+- Each block's parameters are built in their own function call, so nothing carries over from the previous block.
+- MATLAB v7.3 stores an empty array as its dimensions. Read datasets through `_array`, which handles this.
+
+## How code is written here
+
+- **Add code when a figure or analysis needs it**, not before.
+- **Use pandas and seaborn directly.** Add an abstraction only when it names a concept of the task. Merge code when it means the same thing, not because it looks alike.
+- **Separate computing from drawing.** A compute function takes and returns DataFrames and has a test. A draw function takes its rows and an `Axes`. Whatever lays out a figure grid owns the subsetting, panel titles and legend.
+- **Keep tables flat.** Identity lives in columns, order lives in ordered categoricals, and a block key is a tuple in `BLOCK` order.
+- **Fail loudly.** An unknown column or argument raises. No bare or broad `except`. Where partial failure is expected, collect the failures and return them, as `issues` does.
+- **Return new tables.** Do not mutate arguments.
+- **Keep constants with the code that gives them meaning.** A constant needed by several modules moves to a module named for what it holds. No catch-all `constants.py`, `config.py` or `utils.py`.
+- **No compatibility shims or aliases.** Change the callers.
+- **Write docstrings in the Google style.** A one-line summary, then `Args:`, `Returns:` and `Raises:` sections where they apply. A test function needs no docstring.
+- **Format with black and isort** (profile black).
+
+## Porting from the earlier codebase
+
+The earlier codebase is the reference for numbers, not for structure.
+
+- **Port tested math with its tests** (`models/distribution.py`, the computations in `utils/belief.py`) and check ported results against the old output.
+- **Rebuild plumbing.** Do not bring over `Experiment`, `HashableDict`, `SuperDict`, `Embeddable`, `bp`, the Plotter classes or nested `*_kwargs` passing.
+- **Other old code is ported when needed**, for example push binning and continuous eye/position data, both in its `utils/data.py`.
+- **The Valentin dataset has no loader here.** The old `make_valentin_experiment` does not run on the current data folder and its column interpretation is unverified. Ask before porting it.
+
+`data.py` differs from the old `make_angelaki_experiment` output on purpose. Do not change it to match:
+
+- Human session 1, block 5 is skipped, because its sheet row has no schedules or kappa.
+- Viktor 20221017, block 3 is skipped, because the mat file's schedules (15, 21, 235) differ from the sheet's (15, 21, 35).
+- A block the old loader could not label got the previous block's `stimulus reliability`. Such a block is now `none` if its kappa is -1, and missing otherwise.
+- `stimulus type` and `duration` come from each block's own records. For blocks it failed to parse, the old loader used a hard-coded type and, for human blocks, the previous block's duration.
+- `eye tracking` and `position tracking` are real booleans. They were NaN in every row.
+- A block in which a box was never pushed starts at push 1. The old loader counted two phantom pushes for each empty box.
+- Missing reward wait times are NaN, not -1.
+- `block_id`, `unique schedules`, `stimulus reliability order`, `rewarded?`, `time`, `$\kappa$` and `$\alpha$` are gone.
+
+`exclude` differs from the old `angelaki_exclusion_criteria` on purpose:
+
+- The longest push interval kept is 60 s, not 30 s. `exclude(pushes, max_interval=30)` reproduces the old cut.
+- A block is kept only if its schedules are a standard set. This covers the old rules against a schedule of 80 and against fewer than 3 distinct schedules, and also removes the four blocks with a schedule of 30 or 28.
+- The rule on mean vertical position above 750 mm is not ported, because nothing here reads the position traces yet. On the current files the old code removed 504 pushes with it, 481 of them Viktor's.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in this repo's GitHub Issues (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
