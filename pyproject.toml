@@ -9,6 +9,7 @@ description = "Foraging behavioral analysis"
 requires-python = ">=3.12"
 dependencies = [
     "h5py",
+    "matplotlib",
     "numpy",
     "openpyxl",
     "pandas",

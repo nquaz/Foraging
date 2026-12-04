@@ -262,7 +262,7 @@ def derive_columns(pushes):
 # A block needs at least this many pushes.
 MIN_PUSHES = 10
 
-# The schedules a block may have, in ascending order. 
+# The schedules a block may have, in ascending order.
 STANDARD_SCHEDULES = [(7.0, 14.0, 21.0), (15.0, 21.0, 35.0)]
 
 # A push this many seconds or less after the previous push in its block is kept. A

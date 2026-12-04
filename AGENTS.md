@@ -6,7 +6,7 @@ This file provides guidance to agents such as Codex (OpenAI) and Claude Code (cl
 
 Analysis of behavior and beliefs in a POMDP foraging task: subjects visit boxes with stochastic reward schedules (fast/medium/slow) and receive noisy color cues about time-to-reward.
 
-This is a deliberate rebuild of an earlier codebase (the `foraging` package in XaqLab/Foraging). It starts with data loading only. Everything else is added when an analysis or figure needs it.
+This is a deliberate rebuild of an earlier codebase (the `foraging` package in XaqLab/Foraging). It holds data loading and the figures built so far. Everything else is added when an analysis or figure needs it.
 
 ## Commands
 
@@ -35,7 +35,7 @@ Dependencies are listed only in `pyproject.toml`.
 ## Layout
 
 - `src/foraging/`: the package.
-- `src/foraging/tests/`: tests. They build small files in the lab's layout (`write_mat` in `test_data.py`) and never need the real data.
+- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_plots.py` draws on small made-up tables. Neither needs the real data.
 - `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
 - `data/`: raw data, ignored by git.
 - `docs/agents/`: configuration for the agent skills.
@@ -59,13 +59,19 @@ Vocabulary:
 
 ## Architecture
 
-`src/foraging/data.py` is the only module.
+`src/foraging/data.py` loads and filters the pushes.
 
 - **`load_data(folder)`** returns `(pushes, issues)` for every subject in the folder.
 - **`pushes`** has one row per push and a plain index. `BLOCK = ["subject", "session", "block"]` identifies a block. `box` and `stimulus reliability` are ordered categoricals. The module docstring describes every column.
 - **`issues`** has one row per problem found in a block. Every block in the files is either in `pushes` or listed in `issues` as skipped. A sheet row with no block in the mat file is listed as missing.
 - **`exclude(pushes)`** returns `(pushes, exclusions)`. It applies the criteria that decide what goes into an analysis: a block needs at least 10 pushes and a standard schedule set (7/14/21 or 15/21/35), and a push more than 60 s after the previous one is removed. `exclusions` has one row per block and criterion. `load_data` never applies it, and it does not recompute the derived columns.
 - **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). Call it again after removing or merging pushes.
+
+`src/foraging/plots.py` draws them.
+
+- **`draw_pushes_violin(rows, ax, column)`** draws one violin per subject and box of a column of `pushes`, with a sample of the values as points and the medians joined by a line. The y axis is linear unless `log_scale=True`.
+- **`kernel_density`** is the density behind each violin. It is fitted to the values in their own units, never to their logarithms.
+- **`BOX_FILL`** and **`BOX_SHADE`** are the box colours for every figure.
 
 Rules the loader follows, which changes to it must keep:
 
@@ -77,7 +83,8 @@ Rules the loader follows, which changes to it must keep:
 ## How code is written here
 
 - **Add code when a figure or analysis needs it**, not before.
-- **Use pandas and seaborn directly.** Add an abstraction only when it names a concept of the task. Merge code when it means the same thing, not because it looks alike.
+- **Draw every figure with matplotlib. No seaborn.** A figure must not transform or smooth the data in a way the code does not show. Any estimate behind a mark, such as a kernel density, is made by an explicit call in this repo's code, never as a side effect of a plotting call, and its docstring says which values it is fitted to. The estimator itself may come from a library, as `kernel_density` uses matplotlib's `GaussianKDE`.
+- **Use pandas and matplotlib directly.** Add an abstraction only when it names a concept of the task. Merge code when it means the same thing, not because it looks alike.
 - **Separate computing from drawing.** A compute function takes and returns DataFrames and has a test. A draw function takes its rows and an `Axes`. Whatever lays out a figure grid owns the subsetting, panel titles and legend.
 - **Keep tables flat.** Identity lives in columns, order lives in ordered categoricals, and a block key is a tuple in `BLOCK` order.
 - **Fail loudly.** An unknown column or argument raises. No bare or broad `except`. Where partial failure is expected, collect the failures and return them, as `issues` does.
