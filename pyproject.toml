@@ -33,6 +33,8 @@ testpaths = ["src/foraging/tests"]
 profile = "black"
 
 # Pick up edits to src/foraging in an open notebook: cells that use a changed module
-# are marked stale.
+# are run again, with the cells that depend on them. This works in `marimo edit`.
+# In the marimo extension for Cursor (0.19.2) neither this mode nor "lazy" had any
+# effect when tried: the kernel has to be restarted after a module is edited.
 [tool.marimo.runtime]
-auto_reload = "lazy"
+auto_reload = "autorun"
