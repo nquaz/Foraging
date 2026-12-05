@@ -34,13 +34,27 @@ Columns of `pushes`
                         position tracking.
     Push                push times (seconds on the block's clock), box position,
                         box position label, box rank (0 = shortest schedule), box,
-                        schedule, reward outcomes, reward intervals (the file's
-                        rewardWaitTime for the push; NaN if the file has none).
+                        schedule, reward outcomes, reward intervals (the wait
+                        that decided the push; see below).
     Derived from order  push #, push # by box, consecutive push intervals (since the
                         previous push in the block), push intervals (since the
                         previous push at the same box), prev box, stay/switch. A
                         first interval is the push time itself, and the first push
                         of a block counts as "stay".
+
+Reward intervals
+    A wait is drawn for a box when the block starts and again at every push of that
+    box. A push is rewarded when the time since the previous push at its box is at
+    least the wait drawn at that previous push. `reward intervals` holds that wait,
+    from the file's rewardWaitTime, on the push it decides.
+
+    A file stores a box's waits in the order they were drawn. Where it stores as
+    many waits as pushes, the wait drawn at the block's start is not among them, so
+    the first push at a box has NaN. Where it stores one more, the first is the wait
+    drawn at the block's start and the first push has it. In the human files that
+    first wait does not follow the rule: 38 of 126 first pushes were rewarded before
+    the block had run that long, and the reason is not known. The last wait a box
+    drew decides no push and is left out.
 """
 
 from datetime import datetime
@@ -452,13 +466,16 @@ def _block_pushes(events, wait_times):
         waits = np.full(len(times), np.nan)
         if wait_times is not None:
             waits = _array(wait_times[box])
-            # A file may hold one more wait time than pushes. The extra, last value
-            # belongs to no push and is left out.
             if len(waits) not in (len(times), len(times) + 1):
                 raise SkipBlock(
                     "reward wait times do not match pushes",
                     f"{box}: {len(times)} pushes, {len(waits)} wait times",
                 )
+            # The waits are in the order they were drawn, and each decides the push
+            # after its draw. With as many waits as pushes, the draw at the block's
+            # start is not stored, so the first push has none.
+            if len(waits) == len(times):
+                waits = np.concatenate([[np.nan], waits])
             waits = waits[: len(times)]
 
         per_box.append(

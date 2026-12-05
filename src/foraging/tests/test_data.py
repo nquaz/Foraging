@@ -223,7 +223,21 @@ def test_blocks_that_cannot_be_loaded_are_skipped_and_listed(load):
     ]
 
 
-def test_a_trailing_extra_wait_time_is_left_out(load):
+def test_a_wait_time_goes_to_the_next_push_at_its_box(load):
+    # As many wait times as pushes: each was drawn at its push and decides the next.
+    pushes = [[(2.0, True), (9.0, False)], [(5.0, False), (7.0, True)], []]
+    block = a_block(pushes, waits=[[4.0, 6.0], [1.0, 3.0], []])
+    pushes, issues = load({"20220104": [block]})
+
+    assert issues.empty
+    assert pushes["box position"].tolist() == [0, 1, 1, 0]
+    # The first push at a box has no wait time, and the last draw decides no push.
+    assert pushes["reward intervals"].isna().tolist() == [True, True, False, False]
+    assert pushes["reward intervals"].tolist()[2:] == [1.0, 4.0]
+
+
+def test_a_stored_block_start_wait_time_decides_the_first_push(load):
+    # One more wait time than pushes: the first was drawn when the block started.
     block = a_block(TWO_PUSHES, waits=[[4.0, 6.0, 99.0], [7.0], []])
     pushes, issues = load({"20220104": [block]})
 
@@ -232,7 +246,7 @@ def test_a_trailing_extra_wait_time_is_left_out(load):
 
 
 def test_human_files_are_read_in_their_own_layout(load):
-    sessions = {1: [a_block(ONE_PUSH, kappa=0.03)]}
+    sessions = {1: [a_block(ONE_PUSH, kappa=0.03, waits=[[1.0, 2.0], [3.0], [3.0]])]}
     pushes, issues = load(sessions, subject="humans", human=True)
     push = pushes.iloc[0]
 

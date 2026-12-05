@@ -65,6 +65,7 @@ Vocabulary:
 - **`pushes`** has one row per push and a plain index. `BLOCK = ["subject", "session", "block"]` identifies a block. `box` and `stimulus reliability` are ordered categoricals. The module docstring describes every column.
 - **`issues`** has one row per problem found in a block. Every block in the files is either in `pushes` or listed in `issues` as skipped. A sheet row with no block in the mat file is listed as missing.
 - **`exclude(pushes)`** returns `(pushes, exclusions)`. It applies the criteria that decide what goes into an analysis: a block needs at least 10 pushes and a standard schedule set (7/14/21 or 15/21/35), and a push more than 60 s after the previous one is removed. `exclusions` has one row per block and criterion. `load_data` never applies it, and it does not recompute the derived columns.
+- **`reward intervals`** is, on each push, the wait that decided it: the push is rewarded when the time since the previous push at its box is at least that wait. The first push at a box has one only where the file records the wait drawn at the block's start. The human files' block-start waits are kept although 38 of 126 do not follow that rule; the user chose to keep them. The module docstring gives the details.
 - **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). Call it again after removing or merging pushes.
 
 `src/foraging/rates.py` turns the pushes into rates over time.
@@ -118,6 +119,7 @@ The earlier codebase is the reference for numbers, not for structure.
 - `eye tracking` and `position tracking` are real booleans. They were NaN in every row.
 - A block in which a box was never pushed starts at push 1. The old loader counted two phantom pushes for each empty box.
 - Missing reward wait times are NaN, not -1.
+- `reward intervals` holds each wait on the push it decides. The old loader kept the file's order, which in files with as many waits as pushes puts each wait one push early.
 - `block_id`, `unique schedules`, `stimulus reliability order`, `rewarded?`, `time`, `$\kappa$` and `$\alpha$` are gone.
 
 `exclude` differs from the old `angelaki_exclusion_criteria` on purpose:
