@@ -14,9 +14,13 @@ from foraging.plots import (
     BANDWIDTH_SCALE,
     BOX_FILL,
     BOX_SHADE,
+    REWARDED_TINT,
+    UNREWARDED_TINT,
+    draw_matching,
     draw_pushes_raster,
     draw_pushes_violin,
     draw_rates,
+    draw_reward_intervals,
     kernel_density,
 )
 
@@ -212,3 +216,138 @@ def test_rates_raise_without_a_needed_column_or_for_two_rows_at_a_window():
     two_subjects = pd.concat([mean_rates(), mean_rates()])
     with pytest.raises(ValueError, match="more than one row"):
         draw_rates(two_subjects, agg_axes(), "push rate")
+
+
+def decided_pushes():
+    """Pushes at every box with the reward interval that decided each."""
+    return pd.DataFrame(
+        {
+            "box": pd.Categorical(["fast", "medium", "slow", "fast"], dtype=BOX),
+            "reward intervals": [10.0, 20.0, 30.0, 40.0],
+            "push intervals": [15.0, 5.0, 30.0, 200.0],
+        }
+    )
+
+
+def test_reward_intervals_draw_every_push_over_the_two_outcome_triangles():
+    rows = decided_pushes()
+    ax = agg_axes()
+    handles = draw_reward_intervals(rows, ax, limit=120)
+
+    # Every push is a point in its box's shade, the one beyond the limit included.
+    [points] = [c for c in ax.collections if isinstance(c, PathCollection)]
+    drawn = {
+        (x, y, to_hex(colour))
+        for (x, y), colour in zip(points.get_offsets(), points.get_facecolors())
+    }
+    assert drawn == {
+        (wait, interval, BOX_SHADE[box])
+        for box, wait, interval in rows.itertuples(index=False)
+    }
+    # The square of the axes is split along a dashed line of unity: rewarded pushes
+    # lie in the upper triangle and unrewarded ones in the lower.
+    assert (ax.get_xlim(), ax.get_ylim()) == ((0, 120), (0, 120))
+    [line] = ax.lines
+    assert line.get_linestyle() == "--"
+    assert [list(line.get_xdata()), list(line.get_ydata())] == [[0, 120], [0, 120]]
+    triangles = {
+        to_hex(patch.get_facecolor()): sorted(map(tuple, patch.get_xy()[:3]))
+        for patch in ax.patches
+    }
+    assert triangles == {
+        REWARDED_TINT: [(0, 0), (0, 120), (120, 120)],
+        UNREWARDED_TINT: [(0, 0), (120, 0), (120, 120)],
+    }
+    assert {box: to_hex(h.get_color()) for box, h in handles.items()} == BOX_SHADE
+
+
+def test_reward_intervals_raise_without_a_needed_column_or_for_a_missing_value():
+    with pytest.raises(KeyError, match="reward intervals"):
+        draw_reward_intervals(
+            decided_pushes().drop(columns="reward intervals"), agg_axes(), limit=120
+        )
+    first_push = decided_pushes().assign(**{"reward intervals": [np.nan, 1, 2, 3]})
+    with pytest.raises(ValueError, match="1 rows"):
+        draw_reward_intervals(first_push, agg_axes(), limit=120)
+
+
+def block_shares():
+    """The shares of every box in two blocks, and their means over the blocks."""
+    rows = pd.DataFrame(
+        {
+            "block": [1, 1, 1, 2, 2, 2],
+            "box": pd.Categorical(BOX_LABELS * 2, dtype=BOX),
+            "reward share": [0.5, 0.3, 0.2, 0.7, 0.3, 0.0],
+            "push share": [0.4, 0.4, 0.2, 0.6, 0.2, 0.2],
+            "programmed share": [0.5, 0.25, 0.25] * 2,
+        }
+    )
+    shares = ["reward share", "push share", "programmed share"]
+    return rows, rows.groupby("box", observed=True)[shares].mean().reset_index()
+
+
+def test_matching_draws_the_blocks_their_means_and_the_programmed_shares():
+    rows, means = block_shares()
+    ax = agg_axes()
+    boxes, programmed = draw_matching(rows, means.iloc[::-1], ax)
+
+    def marks(collection):
+        colours = collection.get_facecolors(), collection.get_edgecolors()
+        return {
+            (round(x, 9), round(y, 9), *(to_hex(c[i % len(c)]) for c in colours))
+            for i, (x, y) in enumerate(collection.get_offsets())
+        }
+
+    cloud, diamonds, dots = ax.collections
+    # Every block's box is a point at its reward share and its push share.
+    assert {mark[:3] for mark in marks(cloud)} == {
+        (x, y, BOX_SHADE[box])
+        for box, x, y in rows[["box", "reward share", "push share"]].itertuples(
+            index=False
+        )
+    }
+    # Each box's programmed share is marked on the x axis.
+    assert marks(diamonds) == {
+        (0.5, 0.0, "#ffffff", BOX_SHADE["fast"]),
+        (0.25, 0.0, "#ffffff", BOX_SHADE["medium"]),
+        (0.25, 0.0, "#ffffff", BOX_SHADE["slow"]),
+    }
+    assert not diamonds.get_clip_on()
+    assert {mark[:3] for mark in marks(dots)} == {
+        (0.6, 0.5, BOX_SHADE["fast"]),
+        (0.3, 0.3, BOX_SHADE["medium"]),
+        (0.1, 0.2, BOX_SHADE["slow"]),
+    }
+    # A dashed line of unity, and a line through the means from fast to slow.
+    unity, joined = ax.lines
+    assert unity.get_linestyle() == "--"
+    assert [list(unity.get_xdata()), list(unity.get_ydata())] == [[0, 1], [0, 1]]
+    assert np.allclose(joined.get_xdata(), [0.6, 0.3, 0.1])
+    assert np.allclose(joined.get_ydata(), [0.5, 0.3, 0.2])
+    assert (ax.get_xlim(), ax.get_ylim()) == ((0, 1), (0, 1))
+    assert {box: to_hex(h.get_color()) for box, h in boxes.items()} == BOX_SHADE
+    assert programmed.get_marker() == "D"
+
+
+def test_matching_raises_for_rows_or_means_it_cannot_draw():
+    rows, means = block_shares()
+    with pytest.raises(KeyError, match="push share"):
+        draw_matching(rows.drop(columns="push share"), means, agg_axes())
+    with pytest.raises(KeyError, match="programmed share"):
+        draw_matching(rows, means.drop(columns="programmed share"), agg_axes())
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_matching(rows, pd.concat([means, means]), agg_axes())
+
+
+def test_matching_leaves_out_a_block_without_rewards():
+    rows, means = block_shares()
+    rows.loc[rows["block"] == 2, "reward share"] = np.nan
+    ax = agg_axes()
+    draw_matching(rows, means, ax)
+
+    cloud = ax.collections[0]
+    assert sorted(map(tuple, cloud.get_offsets())) == [
+        (0.2, 0.2),
+        (0.3, 0.4),
+        (0.5, 0.4),
+    ]

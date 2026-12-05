@@ -10,8 +10,9 @@ def _():
 
     from foraging.data import exclude, load_data
     from foraging.rates import sliding_rates
+    from foraging.shares import box_shares
 
-    return exclude, load_data, mo, sliding_rates
+    return box_shares, exclude, load_data, mo, sliding_rates
 
 
 @app.cell
@@ -45,13 +46,21 @@ def _():
     import matplotlib.pyplot as plt
     from matplotlib.transforms import ScaledTranslation
 
-    from foraging.plots import draw_pushes_raster, draw_pushes_violin, draw_rates
-
-    return (
-        ScaledTranslation,
+    from foraging.plots import (
+        draw_matching,
         draw_pushes_raster,
         draw_pushes_violin,
         draw_rates,
+        draw_reward_intervals,
+    )
+
+    return (
+        ScaledTranslation,
+        draw_matching,
+        draw_pushes_raster,
+        draw_pushes_violin,
+        draw_rates,
+        draw_reward_intervals,
         plt,
     )
 
@@ -209,6 +218,87 @@ def _(add_header, box_labels, draw_rates, mo, plt, pushes, sliding_rates):
         add_header(_top, _subject, [_handles[box] for box in _labels], _labels.values())
         _figures.append(_fig)
     mo.vstack(_figures)
+    return
+
+
+@app.cell
+def _(box_labels, draw_reward_intervals, plt, pushes):
+    # Each monkey's pushes in blocks with exponential schedules, at the reward
+    # interval that decided the push and the time since the previous push at the
+    # same box. A box's first push in a block is left out: its reward interval was
+    # drawn when the block started, and the files of these blocks do not record it.
+    # Both axes end at 120 s, and a push beyond that is not drawn.
+    _rows = pushes[
+        pushes["subject"].isin(["dylan", "marco", "viktor"])
+        & (pushes["shape"] == 1)
+        & (pushes["push # by box"] > 1)
+    ]
+    _labels = box_labels(_rows)
+
+    _fig, _axes = plt.subplots(
+        1, 3, figsize=(12, 4.6), sharex=True, sharey=True, layout="constrained"
+    )
+    for _ax, (_subject, _subject_rows) in zip(_axes, _rows.groupby("subject")):
+        _handles = draw_reward_intervals(_subject_rows, _ax, limit=120)
+        _ax.set_title(_subject, loc="left", x=0.008, color="0.6", fontsize="medium")
+        _ax.set_xticks(range(0, 121, 30))
+        _ax.set_yticks(range(0, 121, 30))
+        _ax.set(xlabel="reward interval (s)")
+        _ax.spines[["top", "right"]].set_visible(False)
+    _axes[0].set(ylabel="push interval (s)")
+    _fig.legend(
+        [_handles[box] for box in _labels],
+        _labels.values(),
+        loc="outside upper center",
+        ncols=3,
+        frameon=False,
+    )
+    _fig
+    return
+
+
+@app.cell
+def _(box_labels, box_shares, draw_matching, plt, pushes):
+    # The matching law for each monkey in blocks with exponential schedules: each
+    # box's share of a block's pushes against its share of the rewards obtained in
+    # the block. A small point is one box in one block, and a large dot is a box's
+    # mean over blocks, each block counting equally. An open diamond on the x axis
+    # marks the share of the rewards that a box's schedule offers. Only the pushes
+    # that `exclude` kept are counted. Both axes end at 0.8.
+    _rows = pushes[
+        pushes["subject"].isin(["dylan", "marco", "viktor"]) & (pushes["shape"] == 1)
+    ]
+    _shares = box_shares(_rows)
+    _means = (
+        _shares.groupby(["subject", "box"], observed=True)[
+            ["reward share", "push share", "programmed share"]
+        ]
+        .mean()
+        .reset_index()
+    )
+    _labels = box_labels(_rows)
+
+    _fig, _axes = plt.subplots(
+        1, 3, figsize=(12, 4.6), sharex=True, sharey=True, layout="constrained"
+    )
+    for _ax, (_subject, _subject_shares) in zip(_axes, _shares.groupby("subject")):
+        _boxes, _programmed = draw_matching(
+            _subject_shares, _means[_means["subject"] == _subject], _ax
+        )
+        _ax.set_title(_subject, loc="left", x=0.008, color="0.6", fontsize="medium")
+        _ax.set(xlabel="share of rewards")
+        _ax.spines[["top", "right"]].set_visible(False)
+        _ax.set_xlim([0, 0.8])
+        _ax.set_ylim([0, 0.8])
+    _axes[0].set(ylabel="share of pushes")
+    _fig.legend(
+        [*(_boxes[box] for box in _labels), _programmed],
+        [*_labels.values(), "programmed"],
+        loc="outside upper center",
+        ncols=4,
+        frameon=False,
+    )
+    _fig
     return
 
 

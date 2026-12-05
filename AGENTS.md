@@ -35,7 +35,7 @@ Dependencies are listed only in `pyproject.toml`.
 ## Layout
 
 - `src/foraging/`: the package.
-- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_rates.py` and `test_plots.py` work on small made-up tables. None needs the real data.
+- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_rates.py`, `test_shares.py` and `test_plots.py` work on small made-up tables. None needs the real data.
 - `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
 - `data/`: raw data, ignored by git.
 - `docs/agents/`: configuration for the agent skills.
@@ -72,11 +72,17 @@ Vocabulary:
 
 - **`sliding_rates(pushes, width=60, step=10)`** counts the pushes and the rewarded pushes at each box in a window that slides through each block, per second of clock time. It returns one row per block, box and window, identified by `window centre`. A block ends at its `duration` and contributes only the windows that fit inside it. A block gives a box rates only if it has a push at that box, and such a box has rate 0 in a window without pushes. The caller averages over blocks.
 
-`src/foraging/plots.py` draws the pushes and the rates.
+`src/foraging/shares.py` turns the pushes into each box's share of a block.
+
+- **`box_shares(pushes)`** counts the pushes and the rewarded pushes at each box in each block, and gives each as a share of the block's. It returns one row per block and box, with the box's schedule and its programmed share: the share of the block's rewards that its schedule offers. A box without a push has shares of 0, and a block without a reward has missing reward shares. The caller averages over blocks.
+
+`src/foraging/plots.py` draws the pushes, the rates and the shares.
 
 - **`draw_pushes_violin(rows, ax, column)`** draws one violin per subject and box of a column of `pushes`, with a sample of the values as points and the medians joined by a line. The y axis is linear unless `log_scale=True`.
 - **`draw_pushes_raster(rows, ax)`** draws the pushes of one block as triangles at their time and box position, filled if rewarded, joined in time order by a dashed line. It refuses rows from more than one block.
 - **`draw_rates(rows, ax, column)`** draws one subject's mean of a rate column at each box over time, as a line over a semi-transparent band of one standard error. Its rows are `sliding_rates` averaged over blocks, with the standard error in the column named `column` plus ` sem`. It refuses more than one row per box and window centre.
+- **`draw_reward_intervals(rows, ax, limit)`** draws each push as a point at its reward interval and its push interval, in its box's colour, on axes that both end at `limit`. A dashed line of unity splits the plot into a pale green triangle of rewarded pushes and a pale red one of unrewarded pushes. It refuses a row without a reward interval or a push interval.
+- **`draw_matching(rows, means, ax)`** draws one subject's `box_shares` rows as points at each box's reward share and push share, the means over blocks as large dots joined by a line, a dashed line of unity, and an open diamond on the x axis at each box's programmed share, taken from the means. A row without a share, as in a block without rewards, is not drawn. It refuses more than one mean per box.
 - **`kernel_density`** is the density behind each violin. It is fitted to the values in their own units, never to their logarithms.
 - **`BOX_FILL`** and **`BOX_SHADE`** are the box colours for every figure.
 

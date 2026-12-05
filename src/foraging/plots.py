@@ -7,7 +7,7 @@ and lays out the figure.
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.mlab import GaussianKDE
-from matplotlib.patches import Patch
+from matplotlib.patches import Patch, Polygon
 from matplotlib.ticker import LogLocator, StrMethodFormatter
 
 from foraging.data import BLOCK, BOX_LABELS
@@ -293,3 +293,170 @@ def draw_rates(rows, ax, column):
     return {
         box: Line2D([], [], color=BOX_SHADE[box], linewidth=2) for box in BOX_LABELS
     }
+
+
+# The pale backgrounds of the pushes that the reward rule rewards and does not.
+REWARDED_TINT = "#e6f4e6"
+UNREWARDED_TINT = "#fbe9e9"
+
+# How opaque each push's point is, so that a crowd of points reads darker than one.
+POINT_ALPHA = 0.3
+
+
+def draw_reward_intervals(rows, ax, limit):
+    """Draw each push at its reward interval and its push interval.
+
+    The x axis is the reward interval: the wait that decided the push. The y axis is
+    the push interval: the time since the previous push at the same box. Both run
+    from 0 to `limit` at the same scale. A push is rewarded when its push interval is
+    at least its reward interval, so a dashed line of unity splits the plot into a
+    pale green upper triangle, where pushes are rewarded, and a pale red lower one,
+    where they are not.
+
+    Every push is a small semi-transparent point in its box's shade. The points are
+    drawn in a shuffled order, the same on every call, so that no box lies on top of
+    the others. A push beyond `limit` on either axis is outside the plot.
+
+    Args:
+        rows: One row per push with columns "box", "reward intervals" and "push
+            intervals".
+        ax: The `Axes` to draw on.
+        limit: Where both axes end, in seconds.
+
+    Returns:
+        A dict from box label to a legend handle for that box: a point.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+        ValueError: If a row has no reward interval or no push interval.
+    """
+    _require_columns(rows, ["box", "reward intervals", "push intervals"])
+    missing = rows[["reward intervals", "push intervals"]].isna().any(axis=1).sum()
+    if missing:
+        raise ValueError(f"{missing} rows have no reward interval or push interval")
+
+    ax.add_patch(
+        Polygon(
+            [(0, 0), (0, limit), (limit, limit)],
+            facecolor=REWARDED_TINT,
+            linewidth=0,
+            zorder=0,
+        )
+    )
+    ax.add_patch(
+        Polygon(
+            [(0, 0), (limit, 0), (limit, limit)],
+            facecolor=UNREWARDED_TINT,
+            linewidth=0,
+            zorder=0,
+        )
+    )
+    ax.plot([0, limit], [0, limit], color="0.25", linewidth=1, linestyle="--", zorder=1)
+    rows = rows.sample(frac=1, random_state=0)
+    ax.scatter(
+        rows["reward intervals"],
+        rows["push intervals"],
+        s=4,
+        color=[BOX_SHADE[box] for box in rows["box"]],
+        alpha=POINT_ALPHA,
+        linewidths=0,
+        zorder=2,
+    )
+
+    ax.set(xlim=(0, limit), ylim=(0, limit), aspect="equal")
+    return {
+        box: Line2D([], [], color=BOX_SHADE[box], linestyle="none", marker="o")
+        for box in BOX_LABELS
+    }
+
+
+def draw_matching(rows, means, ax):
+    """Draw each box's share of the pushes against its share of the rewards.
+
+    The x axis is a box's share of the rewards obtained in a block and the y axis is
+    its share of the block's pushes, at the same scale. Both run from 0 to 1, which
+    the caller may narrow. On the dashed line of unity the two are equal, which is
+    what the matching law says.
+
+    Every row of `rows` is a small semi-transparent point in its box's shade, drawn
+    in a shuffled order, the same on every call, so that no box lies on top of the
+    others. Every row of `means` is a large dot in its box's shade with a dark
+    outline, and a dark line joins the dots in box order. An open diamond on the x
+    axis marks each row of `means` at its programmed share of the rewards. A row of
+    `rows` without a share, as in a block without rewards, has no place in the plot
+    and is not drawn.
+
+    Args:
+        rows: One row per block and box, with columns "box", "push share" and
+            "reward share".
+        means: One row per box, with columns "box", "push share", "reward share" and
+            "programmed share".
+        ax: The `Axes` to draw on.
+
+    Returns:
+        A tuple (boxes, programmed) of legend handles. `boxes` maps each box label to
+        a dot like the ones at the means. `programmed` is an open diamond in a
+        neutral colour.
+
+    Raises:
+        KeyError: If `rows` or `means` lacks one of the columns.
+        ValueError: If a box has more than one row in `means`.
+    """
+    shares = ["reward share", "push share"]
+    _require_columns(rows, ["box", *shares])
+    _require_columns(means, ["box", *shares, "programmed share"])
+    if means["box"].duplicated().any():
+        raise ValueError("a box has more than one row in the means")
+
+    ax.plot([0, 1], [0, 1], color="0.25", linewidth=1, linestyle="--", zorder=1)
+    rows = rows.dropna(subset=shares).sample(frac=1, random_state=0)
+    ax.scatter(
+        rows["reward share"],
+        rows["push share"],
+        s=8,
+        color=[BOX_SHADE[box] for box in rows["box"]],
+        alpha=POINT_ALPHA,
+        linewidths=0,
+        zorder=2,
+    )
+    # The diamonds sit on the x axis, so they are drawn whole, not cut off by it.
+    means = means.sort_values("box")
+    ax.scatter(
+        means["programmed share"],
+        np.zeros(len(means)),
+        s=45,
+        marker="D",
+        facecolor="white",
+        edgecolor=[BOX_SHADE[box] for box in means["box"]],
+        linewidths=1.5,
+        clip_on=False,
+        zorder=6,
+    )
+    ax.plot(
+        *(means[share] for share in shares), color=SUMMARY_INK, linewidth=1.5, zorder=4
+    )
+    ax.scatter(
+        *(means[share] for share in shares),
+        s=70,
+        facecolor=[BOX_SHADE[box] for box in means["box"]],
+        edgecolor=SUMMARY_INK,
+        linewidths=1.2,
+        zorder=5,
+    )
+
+    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+    dot = dict(linestyle="none", marker="o", markersize=8, markeredgewidth=1.2)
+    boxes = {
+        box: Line2D([], [], color=BOX_SHADE[box], markeredgecolor=SUMMARY_INK, **dot)
+        for box in BOX_LABELS
+    }
+    diamond = Line2D(
+        [],
+        [],
+        linestyle="none",
+        marker="D",
+        color="0.25",
+        markerfacecolor="white",
+        markeredgewidth=1.5,
+    )
+    return boxes, diamond
