@@ -9,8 +9,9 @@ def _():
     import marimo as mo
 
     from foraging.data import exclude, load_data
+    from foraging.rates import sliding_rates
 
-    return exclude, load_data, mo
+    return exclude, load_data, mo, sliding_rates
 
 
 @app.cell
@@ -42,14 +43,70 @@ def _(exclusions):
 @app.cell
 def _():
     import matplotlib.pyplot as plt
+    from matplotlib.transforms import ScaledTranslation
 
-    from foraging.plots import draw_pushes_violin
+    from foraging.plots import draw_pushes_raster, draw_pushes_violin, draw_rates
 
-    return draw_pushes_violin, plt
+    return (
+        ScaledTranslation,
+        draw_pushes_raster,
+        draw_pushes_violin,
+        draw_rates,
+        plt,
+    )
 
 
 @app.cell
-def _(draw_pushes_violin, plt, pushes):
+def _(ScaledTranslation):
+    def box_labels(rows):
+        """Name each box in the rows with its schedule, as in "fast (15 s)".
+
+        Args:
+            rows: Rows of `pushes` in which each box has one schedule.
+
+        Returns:
+            A dict from box to its label, in box order.
+
+        Raises:
+            ValueError: If a box has more than one schedule in the rows.
+        """
+        schedules = rows.groupby("box", observed=True)["schedule"].unique()
+        mixed = [box for box, values in schedules.items() if len(values) > 1]
+        if mixed:
+            raise ValueError(f"more than one schedule in the rows for {mixed}")
+        return {box: f"{box} ({values[0]:g} s)" for box, values in schedules.items()}
+
+    def add_header(ax, title, handles, labels):
+        """Put a grey title and a legend on one line above a plot.
+
+        The title starts 2 mm right of the y axis and the legend ends where the x
+        axis does, 5 points above the plot whatever its height.
+
+        Args:
+            ax: The `Axes` to put them on.
+            title: The title.
+            handles: The legend's handles, from left to right.
+            labels: Their labels.
+        """
+        ax.set_title(title, loc="left", x=0.008, color="0.6", fontsize="medium", pad=7)
+        ax.legend(
+            handles,
+            labels,
+            loc="lower right",
+            bbox_to_anchor=(1, 1),
+            bbox_transform=ax.transAxes
+            + ScaledTranslation(0, 5 / 72, ax.figure.dpi_scale_trans),
+            borderaxespad=0,
+            borderpad=0,
+            ncols=len(handles),
+            frameon=False,
+        )
+
+    return add_header, box_labels
+
+
+@app.cell
+def _(box_labels, draw_pushes_violin, plt, pushes):
     # The monkeys' push intervals in blocks with exponential schedules, pooled over
     # stimulus reliability, on a linear and on a log axis. A box's first push is
     # timed from the start of the block, so it is left out, and so are intervals
@@ -60,8 +117,7 @@ def _(draw_pushes_violin, plt, pushes):
         & (pushes["push # by box"] > 1)
         & (pushes["push intervals"] <= 60)
     ]
-    _schedule = _rows.groupby("box", observed=True)["schedule"].unique()
-    _labels = {box: f"{box} ({s.item():g} s)" for box, s in _schedule.items()}
+    _labels = box_labels(_rows)
 
     _fig, _axes = plt.subplots(1, 2, figsize=(12, 4.5), layout="constrained")
     for _ax, _log_scale in zip(_axes, [False, True]):
@@ -80,6 +136,79 @@ def _(draw_pushes_violin, plt, pushes):
         frameon=False,
     )
     _fig
+    return
+
+
+@app.cell
+def _(add_header, box_labels, draw_pushes_raster, plt, pushes):
+    # The pushes in the first two minutes of one of Viktor's blocks, joined in time
+    # order.
+    _rows = pushes[
+        (pushes["subject"] == "viktor")
+        & (pushes["session"] == 20221011)
+        & (pushes["block"] == 3)
+        & (pushes["push times"] <= 120)
+    ]
+    _labels = box_labels(_rows)
+
+    _fig, _ax = plt.subplots(figsize=(10, 2.5), layout="constrained")
+    _boxes, _outcomes = draw_pushes_raster(_rows, _ax)
+    _ax.set(xlabel="time (s)", xlim=(0, 120))
+    _ax.spines[["top", "right"]].set_visible(False)
+    add_header(
+        _ax,
+        "example block",
+        [*(_boxes[box] for box in _labels), _outcomes[True], _outcomes[False]],
+        [*_labels.values(), "rewarded", "unrewarded"],
+    )
+    _fig
+    return
+
+
+@app.cell
+def _(add_header, box_labels, draw_rates, mo, plt, pushes, sliding_rates):
+    # Each monkey's push rate (top) and reward rate (bottom) at each box over the
+    # first 15 minutes of blocks with exponential schedules: its pushes, and its
+    # rewarded pushes, in a 60 s window moved in 10 s steps, per second of clock time.
+    # The pushes that `exclude` removed count as never made, and a block gives a box
+    # rates only if it has pushes left at that box. Each line is the mean over
+    # blocks, with a band of one standard error on either side.
+    _rows = pushes[
+        pushes["subject"].isin(["dylan", "marco", "viktor"]) & (pushes["shape"] == 1)
+    ]
+    _rates = sliding_rates(_rows, width=60, step=10)
+    # Only the windows centred on the x axis, which ends at 900 s, set the y limits.
+    _rates = _rates[_rates["window centre"] <= 900]
+    _mean_rates = (
+        _rates.groupby(["subject", "box", "window centre"], observed=True)
+        .agg(
+            **{
+                "push rate": ("push rate", "mean"),
+                "push rate sem": ("push rate", "sem"),
+                "reward rate": ("reward rate", "mean"),
+                "reward rate sem": ("reward rate", "sem"),
+            }
+        )
+        .reset_index()
+    )
+    _labels = box_labels(_rows)
+
+    _figures = []
+    for _subject, _subject_rates in _mean_rates.groupby("subject"):
+        _fig, (_top, _bottom) = plt.subplots(
+            2, 1, figsize=(10, 5), sharex=True, layout="constrained"
+        )
+        _handles = draw_rates(_subject_rates, _top, "push rate")
+        draw_rates(_subject_rates, _bottom, "reward rate")
+        _top.set(ylabel="push rate (per s)")
+        _bottom.set(ylabel="reward rate (per s)", xlabel="time (s)", xlim=(0, 900))
+        for _ax in (_top, _bottom):
+            _ax.set_ylim(bottom=0)
+            _ax.spines[["top", "right"]].set_visible(False)
+        _fig.align_ylabels()
+        add_header(_top, _subject, [_handles[box] for box in _labels], _labels.values())
+        _figures.append(_fig)
+    mo.vstack(_figures)
     return
 
 

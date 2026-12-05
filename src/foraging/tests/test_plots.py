@@ -1,14 +1,24 @@
-"""`kernel_density` on a few values, and `draw_pushes_violin` on small made-up tables."""
+"""`kernel_density` on a few values, and the draw functions on small made-up tables."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.collections import PathCollection, PolyCollection
+from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
 from foraging.data import BOX, BOX_LABELS
-from foraging.plots import BANDWIDTH_SCALE, draw_pushes_violin, kernel_density
+from foraging.plots import (
+    BAND_ALPHA,
+    BANDWIDTH_SCALE,
+    BOX_FILL,
+    BOX_SHADE,
+    draw_pushes_raster,
+    draw_pushes_violin,
+    draw_rates,
+    kernel_density,
+)
 
 
 def intervals(per_violin=20):
@@ -101,3 +111,104 @@ def test_raises_without_a_needed_column():
         draw_pushes_violin(
             intervals().drop(columns="box"), agg_axes(), "push intervals"
         )
+
+
+def block_pushes():
+    """Four pushes of one block, out of time order, at every box position."""
+    return pd.DataFrame(
+        {
+            "subject": "viktor",
+            "session": 20221011,
+            "block": 3,
+            "push times": [3.0, 1.0, 4.0, 2.0],
+            "box position label": ["NW", "S", "S", "NE"],
+            "box": pd.Categorical(["slow", "medium", "medium", "fast"], dtype=BOX),
+            "reward outcomes": [False, True, True, False],
+        }
+    )
+
+
+def test_raster_draws_each_push_on_its_row_and_joins_them_in_time_order():
+    ax = agg_axes()
+    boxes, outcomes = draw_pushes_raster(block_pushes(), ax)
+    ax.figure.canvas.draw()
+
+    labels = [label.get_text() for label in ax.get_yticklabels()]
+    row = dict(zip(labels, ax.get_yticks()))
+    assert row["NE"] > row["S"] > row["NW"]
+    # Each push by time: its row, fill and outline. A rewarded push is filled.
+    marks = {}
+    for c in ax.collections:
+        n = len(c.get_offsets())
+        faces = np.broadcast_to(c.get_facecolors(), (n, 4))
+        edges = np.broadcast_to(c.get_edgecolors(), (n, 4))
+        for (x, y), face, edge in zip(c.get_offsets(), faces, edges):
+            marks[x] = (y, to_hex(face), to_hex(edge))
+    assert marks == {
+        1.0: (row["S"], BOX_SHADE["medium"], BOX_SHADE["medium"]),
+        2.0: (row["NE"], "#ffffff", BOX_SHADE["fast"]),
+        3.0: (row["NW"], "#ffffff", BOX_SHADE["slow"]),
+        4.0: (row["S"], BOX_SHADE["medium"], BOX_SHADE["medium"]),
+    }
+    [line] = ax.lines
+    assert list(line.get_xdata()) == [1.0, 2.0, 3.0, 4.0]
+    assert list(line.get_ydata()) == [row["S"], row["NE"], row["NW"], row["S"]]
+    assert list(boxes) == BOX_LABELS
+    assert outcomes[False].get_markerfacecolor() == "white"
+
+
+def test_raster_raises_without_a_needed_column_or_for_two_blocks():
+    with pytest.raises(KeyError, match="reward outcomes"):
+        draw_pushes_raster(block_pushes().drop(columns="reward outcomes"), agg_axes())
+    two_blocks = pd.concat([block_pushes(), block_pushes().assign(block=4)])
+    with pytest.raises(ValueError, match="2 blocks"):
+        draw_pushes_raster(two_blocks, agg_axes())
+
+
+def mean_rates():
+    """Mean rates with standard errors at three window centres for every box."""
+    return pd.DataFrame(
+        {
+            "box": pd.Categorical(np.repeat(BOX_LABELS, 3), dtype=BOX),
+            "window centre": [30.0, 40.0, 50.0] * 3,
+            "push rate": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0],
+            "push rate sem": 0.5,
+            "reward rate": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5],
+            "reward rate sem": 0.25,
+        }
+    )
+
+
+def test_rates_draw_a_mean_line_over_a_standard_error_band_for_each_box():
+    rows = mean_rates()
+    ax = agg_axes()
+    handles = draw_rates(rows.sample(frac=1, random_state=0), ax, "reward rate")
+
+    lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
+    assert lines == {
+        (BOX_SHADE[box], *at_box["reward rate"])
+        for box, at_box in rows.groupby("box", observed=True)
+    }
+    assert all(list(line.get_xdata()) == [30.0, 40.0, 50.0] for line in ax.lines)
+    # Each line lies in a band one standard error wide on either side, in the fill.
+    bands = {}
+    for band in ax.collections:
+        y = band.get_paths()[0].vertices[:, 1]
+        bands[to_hex(band.get_facecolor()[0])] = (y.min(), y.max(), band.get_alpha())
+    assert bands == {
+        BOX_FILL["fast"]: (0.25, 1.75, BAND_ALPHA),
+        BOX_FILL["medium"]: (1.75, 3.25, BAND_ALPHA),
+        BOX_FILL["slow"]: (3.25, 4.75, BAND_ALPHA),
+    }
+    # The legend shows each box as its line alone.
+    assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
+
+
+def test_rates_raise_without_a_needed_column_or_for_two_rows_at_a_window():
+    with pytest.raises(KeyError, match="reward rate sem"):
+        draw_rates(
+            mean_rates().drop(columns="reward rate sem"), agg_axes(), "reward rate"
+        )
+    two_subjects = pd.concat([mean_rates(), mean_rates()])
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_rates(two_subjects, agg_axes(), "push rate")
