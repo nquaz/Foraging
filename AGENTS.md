@@ -38,6 +38,7 @@ Dependencies are listed only in `pyproject.toml`.
 - `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_analysis.py` and `test_plots.py` work on small made-up tables. None needs the real data.
 - `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
 - `data/`: raw data, ignored by git.
+- `figures/`: figures saved by the notebooks, ignored by git.
 - `docs/agents/`: configuration for the agent skills.
 
 ## Data
