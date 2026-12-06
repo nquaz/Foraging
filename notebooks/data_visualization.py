@@ -8,9 +8,8 @@ app = marimo.App(width="medium")
 def _():
     import marimo as mo
 
+    from foraging.analysis import box_shares, sliding_rates
     from foraging.data import exclude, load_data
-    from foraging.rates import sliding_rates
-    from foraging.shares import box_shares
 
     return box_shares, exclude, load_data, mo, sliding_rates
 

@@ -1,0 +1,175 @@
+"""The analysis functions on small made-up blocks whose counts can be checked by hand."""
+
+import pandas as pd
+import pytest
+
+from foraging.analysis import box_shares, sliding_rates
+from foraging.data import BLOCK, BOX, BOX_LABELS
+
+
+def timed_block(number, duration, pushes):
+    """Pushes of one block of dylan's session 20220104.
+
+    Args:
+        number: The block number.
+        duration: The block's length, in seconds.
+        pushes: A list of (time, box, rewarded).
+
+    Returns:
+        A table with one row per push.
+    """
+    times, boxes, rewarded = zip(*pushes)
+    return pd.DataFrame(
+        {
+            "subject": "dylan",
+            "session": 20220104,
+            "block": number,
+            "duration": duration,
+            "push times": times,
+            "box": pd.Categorical(boxes, dtype=BOX),
+            "reward outcomes": rewarded,
+        }
+    )
+
+
+def test_counts_pushes_and_rewards_per_second_at_each_box_with_pushes():
+    # 10 s windows starting at 0, 5, 10 and 15 s fit in 25 s. A push at 10 s is in
+    # the windows that start at 5 and 10 s, not in the one that ends at 10 s.
+    pushes = [
+        (1.0, "fast", True),
+        (4.0, "fast", False),
+        (10.0, "slow", False),
+        (12.0, "fast", True),
+    ]
+    rates = sliding_rates(timed_block(1, 25.0, pushes), width=10, step=5)
+
+    assert list(rates) == [*BLOCK, "box", "window centre", "push rate", "reward rate"]
+    assert rates["box"].dtype == BOX
+    # A count in a 10 s window is a tenth as many per second. The block has no push
+    # at the medium box, so that box has no rates.
+    by_box = rates.groupby("box", observed=True)
+    assert by_box["window centre"].apply(list).to_dict() == {
+        "fast": [5.0, 10.0, 15.0, 20.0],
+        "slow": [5.0, 10.0, 15.0, 20.0],
+    }
+    assert by_box["push rate"].apply(list).to_dict() == {
+        "fast": [0.2, 0.1, 0.1, 0.0],
+        "slow": [0.0, 0.1, 0.1, 0.0],
+    }
+    assert by_box["reward rate"].apply(list).to_dict() == {
+        "fast": [0.1, 0.1, 0.1, 0.0],
+        "slow": [0.0, 0.0, 0.0, 0.0],
+    }
+
+
+def test_a_block_contributes_only_the_windows_that_lie_inside_it():
+    pushes = pd.concat(
+        [
+            timed_block(1, 19.9, [(1.0, "fast", True)]),  # windows start at 0 and 5 s
+            timed_block(2, 9.0, [(1.0, "fast", True)]),  # shorter than one window
+        ]
+    )
+    rates = sliding_rates(pushes, width=10, step=5)
+
+    assert rates[BLOCK].drop_duplicates().values.tolist() == [["dylan", 20220104, 1]]
+    assert rates["window centre"].unique().tolist() == [5.0, 10.0]
+
+
+def test_each_block_is_counted_on_its_own():
+    pushes = pd.concat(
+        [
+            timed_block(1, 10.0, [(1.0, "fast", True)]),
+            timed_block(2, 10.0, [(2.0, "fast", False), (3.0, "fast", False)]),
+        ]
+    )
+    rates = sliding_rates(pushes, width=10, step=5)
+
+    assert rates["block"].tolist() == [1, 2]
+    assert rates["push rate"].tolist() == [0.1, 0.2]
+    assert rates["reward rate"].tolist() == [0.1, 0.0]
+
+
+def test_the_default_window_is_60_s_moved_in_10_s_steps():
+    rates = sliding_rates(timed_block(1, 100.0, [(0.5, "medium", True)]))
+    medium = rates[rates["box"] == "medium"]
+
+    assert medium["window centre"].tolist() == [30.0, 40.0, 50.0, 60.0, 70.0]
+    assert medium["push rate"].tolist() == [1 / 60, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_raises_for_a_push_outside_its_block():
+    with pytest.raises(ValueError, match="1 pushes lie outside"):
+        sliding_rates(
+            timed_block(1, 20.0, [(1.0, "fast", True), (21.0, "slow", False)])
+        )
+
+
+def scheduled_block(number, schedules, pushes):
+    """Pushes of one block of dylan's session 20220104.
+
+    Args:
+        number: The block number.
+        schedules: The schedule of each box position.
+        pushes: A list of (box, rewarded).
+
+    Returns:
+        A table with one row per push.
+    """
+    boxes, rewarded = zip(*pushes)
+    return pd.DataFrame(
+        {
+            "subject": "dylan",
+            "session": 20220104,
+            "block": number,
+            "assigned schedules": [schedules] * len(pushes),
+            "box": pd.Categorical(boxes, dtype=BOX),
+            "reward outcomes": rewarded,
+        }
+    )
+
+
+def test_each_box_gets_its_share_of_the_pushes_and_rewards_of_its_block():
+    first = [("fast", True)] * 3 + [("fast", False)] * 2
+    first += [("medium", True), ("medium", False), ("medium", False)]
+    first += [("slow", False), ("slow", False)]
+    second = [("slow", True), ("fast", False), ("fast", False), ("fast", False)]
+    pushes = pd.concat(
+        [
+            scheduled_block(1, (35.0, 15.0, 21.0), first),
+            scheduled_block(2, (7.0, 14.0, 21.0), second),
+        ]
+    )
+    before = pushes.copy()
+    shares = box_shares(pushes)
+
+    assert shares[BLOCK].drop_duplicates().values.tolist() == [
+        ["dylan", 20220104, 1],
+        ["dylan", 20220104, 2],
+    ]
+    assert shares["box"].tolist() == BOX_LABELS * 2
+    assert shares["box"].dtype == BOX
+    # A box has the schedule of its rank, wherever the box is.
+    assert shares["schedule"].tolist() == [15.0, 21.0, 35.0, 7.0, 14.0, 21.0]
+    assert shares["pushes"].tolist() == [5, 3, 2, 3, 0, 1]
+    assert shares["rewards"].tolist() == [3, 1, 0, 0, 0, 1]
+    # The medium box of block 2 was never pushed: its shares are 0.
+    assert shares["push share"].tolist() == [0.5, 0.3, 0.2, 0.75, 0.0, 0.25]
+    assert shares["reward share"].tolist() == [0.75, 0.25, 0.0, 0.0, 0.0, 1.0]
+    # Schedules of 7, 14 and 21 s offer 6, 3 and 2 rewards in every 42 s.
+    assert shares["programmed share"].iloc[3:].tolist() == pytest.approx(
+        [6 / 11, 3 / 11, 2 / 11]
+    )
+    assert shares.groupby("block")["programmed share"].sum().tolist() == [1.0, 1.0]
+    pd.testing.assert_frame_equal(pushes, before)  # the argument is not changed
+
+
+def test_a_block_without_rewards_has_no_reward_shares():
+    shares = box_shares(scheduled_block(1, (15.0, 21.0, 35.0), [("fast", False)] * 2))
+
+    assert shares["push share"].tolist() == [1.0, 0.0, 0.0]
+    assert shares["reward share"].isna().all()
+
+
+def test_raises_for_a_block_without_one_schedule_per_box():
+    with pytest.raises(ValueError, match="2 assigned schedules"):
+        box_shares(scheduled_block(1, (15.0, 21.0), [("fast", True)]))

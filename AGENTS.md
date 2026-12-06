@@ -35,7 +35,7 @@ Dependencies are listed only in `pyproject.toml`.
 ## Layout
 
 - `src/foraging/`: the package.
-- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_rates.py`, `test_shares.py` and `test_plots.py` work on small made-up tables. None needs the real data.
+- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_analysis.py` and `test_plots.py` work on small made-up tables. None needs the real data.
 - `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
 - `data/`: raw data, ignored by git.
 - `docs/agents/`: configuration for the agent skills.
@@ -68,12 +68,9 @@ Vocabulary:
 - **`reward intervals`** is, on each push, the wait that decided it: the push is rewarded when the time since the previous push at its box is at least that wait. The first push at a box has one only where the file records the wait drawn at the block's start. The human files' block-start waits are kept although 38 of 126 do not follow that rule; the user chose to keep them. The module docstring gives the details.
 - **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). Call it again after removing or merging pushes.
 
-`src/foraging/rates.py` turns the pushes into rates over time.
+`src/foraging/analysis.py` turns the pushes into the tables that the figures show. A function that takes rows of `pushes` and returns a table goes here.
 
 - **`sliding_rates(pushes, width=60, step=10)`** counts the pushes and the rewarded pushes at each box in a window that slides through each block, per second of clock time. It returns one row per block, box and window, identified by `window centre`. A block ends at its `duration` and contributes only the windows that fit inside it. A block gives a box rates only if it has a push at that box, and such a box has rate 0 in a window without pushes. The caller averages over blocks.
-
-`src/foraging/shares.py` turns the pushes into each box's share of a block.
-
 - **`box_shares(pushes)`** counts the pushes and the rewarded pushes at each box in each block, and gives each as a share of the block's. It returns one row per block and box, with the box's schedule and its programmed share: the share of the block's rewards that its schedule offers. A box without a push has shares of 0, and a block without a reward has missing reward shares. The caller averages over blocks.
 
 `src/foraging/plots.py` draws the pushes, the rates and the shares.
@@ -102,6 +99,7 @@ Rules the loader follows, which changes to it must keep:
 - **Keep tables flat.** Identity lives in columns, order lives in ordered categoricals, and a block key is a tuple in `BLOCK` order.
 - **Fail loudly.** An unknown column or argument raises. No bare or broad `except`. Where partial failure is expected, collect the failures and return them, as `issues` does.
 - **Return new tables.** Do not mutate arguments.
+- **Add to an existing module before creating one.** Each module is about one kind of thing: `data.py` loads, `analysis.py` turns `pushes` into tables, `plots.py` draws. A new function goes in the module it is the same kind of thing as. Start a new module only for code that fits none of them, as the belief model will. Split a module when it has come to hold two unrelated kinds of thing, whatever its length. Do not split one only because it is long.
 - **Keep constants with the code that gives them meaning.** A constant needed by several modules moves to a module named for what it holds. No catch-all `constants.py`, `config.py` or `utils.py`.
 - **No compatibility shims or aliases.** Change the callers.
 - **Write docstrings in the Google style.** A one-line summary, then `Args:`, `Returns:` and `Raises:` sections where they apply. A test function needs no docstring.
