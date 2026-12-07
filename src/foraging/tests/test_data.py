@@ -256,7 +256,7 @@ def test_human_files_are_read_in_their_own_layout(load):
     assert (push["duration"], push["reward intervals"]) == (420.0, 1.0)
 
 
-def test_derive_columns_renumbers_after_pushes_are_removed(load):
+def test_derive_columns_describes_the_rows_it_is_given(load):
     block = a_block([[(2.0, True), (9.0, False)], [(5.0, False)], []])
     pushes, _ = load({"20220104": [block]})
     kept = derive_columns(pushes[pushes["push times"] != 5.0])

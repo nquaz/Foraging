@@ -245,8 +245,9 @@ def _load_subject(mat_path, table_path, subject=None):
 def derive_columns(pushes):
     """Add the columns that depend on the order of pushes within a block.
 
-    Call it again after removing or merging pushes, so that numbering, intervals and
-    stay/switch describe the rows that are actually in the table.
+    The columns describe what the subject did, so they are computed once, from every
+    push of a block. Do not compute them again after `exclude`: an interval would
+    then stretch across the pushes it removed.
 
     Args:
         pushes: One row per push, with the block identity, push and schedule columns.

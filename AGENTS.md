@@ -67,7 +67,7 @@ Vocabulary:
 - **`issues`** has one row per problem found in a block. Every block in the files is either in `pushes` or listed in `issues` as skipped. A sheet row with no block in the mat file is listed as missing.
 - **`exclude(pushes)`** returns `(pushes, exclusions)`. It applies the criteria that decide what goes into an analysis: a block needs at least 10 pushes and a standard schedule set (7/14/21 or 15/21/35), and a push more than 60 s after the previous one is removed. `exclusions` has one row per block and criterion. `load_data` never applies it, and it does not recompute the derived columns.
 - **`reward intervals`** is, on each push, the wait that decided it: the push is rewarded when the time since the previous push at its box is at least that wait. The first push at a box has one only where the file records the wait drawn at the block's start. The human files' block-start waits are kept although 38 of 126 do not follow that rule; the user chose to keep them. The module docstring gives the details.
-- **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). Call it again after removing or merging pushes.
+- **`derive_columns`** computes the columns that depend on push order (numbering, intervals, stay/switch). `load_data` calls it once, on every push. The columns describe what the subject did, so they are not computed again after `exclude`: an interval would then stretch across the removed pushes.
 
 `src/foraging/analysis.py` turns the pushes into the tables that the figures show. A function that takes rows of `pushes` and returns a table goes here.
 
