@@ -6,7 +6,7 @@ This file provides guidance to agents such as Codex (OpenAI) and Claude Code (cl
 
 Analysis of behavior and beliefs in a POMDP foraging task: subjects visit boxes with stochastic reward schedules (fast/medium/slow) and receive noisy color cues about time-to-reward.
 
-This is a deliberate rebuild of an earlier codebase (the `foraging` package in XaqLab/Foraging). It holds data loading and the figures built so far. Everything else is added when an analysis or figure needs it.
+This is a deliberate rebuild of an earlier codebase (the `foraging` package in XaqLab/Foraging). It holds data loading, the figures built so far and the start of the belief analysis. Everything else is added when an analysis or figure needs it.
 
 ## Commands
 
@@ -35,7 +35,7 @@ Dependencies are listed only in `pyproject.toml`.
 ## Layout
 
 - `src/foraging/`: the package.
-- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_analysis.py` and `test_plots.py` work on small made-up tables. None needs the real data.
+- `src/foraging/tests/`: tests. `test_data.py` builds small files in the lab's layout (`write_mat`), and `test_analysis.py`, `test_belief.py` and `test_plots.py` work on small made-up tables. None needs the real data.
 - `notebooks/`: analysis notebooks, written in marimo. Each is a plain `.py` file. No `.ipynb` files.
 - `data/`: raw data, ignored by git.
 - `figures/`: figures saved by the notebooks, ignored by git.
@@ -53,9 +53,10 @@ Vocabulary:
 - **Subject**: `dylan`, `marco` and `viktor` are monkeys. `humans` is all human participants together.
 - **Session**: a date (YYYYMMDD) for monkeys, a participant number for `humans`.
 - **Block**: a run with fixed schedules and stimulus settings, identified by subject, session and block number.
-- **Push**: one press of a box. It is the row of every table so far.
+- **Push**: one press of a box. It is the row of `pushes`.
 - **Box position** is where a box is (`S`, `NE`, `NW`). **Box** is its label by schedule rank within the block (`fast`, `medium`, `slow`). The mapping changes from block to block.
 - **Schedule**: a box's mean time to reward, in seconds. **Shape**: the gamma shape of that distribution (1 is exponential).
+- **Assignment**: one way of giving a block's schedules to its box positions, as a tuple of schedules indexed by box position. The block's real one is its `assigned schedules`.
 - **Kappa**: the stimulus parameter of a block. **Stimulus reliability** is its label (`low`, `medium`, `high`), assigned per subject. Kappa is -1 when no visual stimulus was shown, and the label is then `none`.
 
 ## Architecture
@@ -72,17 +73,35 @@ Vocabulary:
 `src/foraging/analysis.py` turns the pushes into the tables that the figures show. A function that takes rows of `pushes` and returns a table goes here.
 
 - **`sliding_rates(pushes, width=60, step=10)`** counts the pushes and the rewarded pushes at each box in a window that slides through each block, per second of clock time. It returns one row per block, box and window, identified by `window centre`. A block ends at its `duration` and contributes only the windows that fit inside it. A block gives a box rates only if it has a push at that box, and such a box has rate 0 in a window without pushes. The caller averages over blocks.
+- **`sliding_means(rows, columns, end, width=60, step=10)`** averages per-push values over the pushes in each sliding window of each block. A block has a row for a window only if it has a push there.
+- **`means_over_blocks(rows, columns, by)`** averages each block's values over blocks, as the mean and its standard error (`<column> sem`).
 - **`box_shares(pushes)`** counts the pushes and the rewarded pushes at each box in each block, and gives each as a share of the block's. It returns one row per block and box, with the box's schedule and its programmed share: the share of the block's rewards that its schedule offers. A box without a push has shares of 0, and a block without a reward has missing reward shares. The caller averages over blocks.
 
-`src/foraging/plots.py` draws the pushes, the rates and the shares.
+`src/foraging/belief.py` holds beliefs and their updates by Bayes' rule.
+
+- **`Belief`** is a probability for each of a finite list of possibilities. `probability` gives one, `sample` draws some, and `update` returns the new belief for the likelihoods of a piece of evidence. It knows nothing about the task.
+- **The observer** is ideal: it knows a block's schedules and shape but not the assignment, starts each block with every assignment equally likely, and sees the outcome of every push it is given. It does not know of the cap on waits (three times the schedule), which the user decided never to model. It is a reference for behaviour, not a claim about what a subject believes.
+- **`reward_probability(waited, schedule, shape)`** is the probability that a reward is waiting at a box that long after its last push: the gamma cumulative probability. It is also the probability that a push then is rewarded.
+- **`assignment_beliefs(pushes)`** follows the observer through each block. It returns one row per block, push and assignment, with the assignment's probability `before` and `after` the push. Only the pushes it is given are evidence, so give it the pushes `exclude` kept. It needs their push intervals as `load_data` computed them.
+- **`belief_measures(beliefs)`** gives three numbers per push: the probability of the true assignment and the entropy just after it, and the information gain, which is the Kullback-Leibler divergence of the belief after the push from the belief before it. Entropy and information gain are in bits.
+- **`order_beliefs(beliefs)`** gives, per push, the probability that each pair of boxes (`PAIRS`: fast vs medium, fast vs slow, medium vs slow) is in its true order. One half is knowing nothing about a pair.
+- **`schedule_beliefs(beliefs)`** sums the assignments' probabilities into the probability that each box position has each schedule.
+- **`availability_belief(belief, waited, shape)`** joins a belief over assignments with whether a reward waits at each position, as one `Belief` that can be queried and sampled.
+- **`reward_availability(beliefs, pushes, times)`** gives the probability that a reward waits at each box at each time. Its `pushes` must be every push made, including those `exclude` removed, because any push restarts a box's wait.
+
+`src/foraging/plots.py` draws the pushes, the rates, the shares and the beliefs.
 
 - **`draw_pushes_violin(rows, ax, column)`** draws one violin per subject and box of a column of `pushes`, with a sample of the values as points and the medians joined by a line. The y axis is linear unless `log_scale=True`.
 - **`draw_pushes_raster(rows, ax)`** draws the pushes of one block as triangles at their time and box position, filled if rewarded, joined in time order by a dashed line. It refuses rows from more than one block.
 - **`draw_rates(rows, ax, column)`** draws one subject's mean of a rate column at each box over time, as a line over a semi-transparent band of one standard error. Its rows are `sliding_rates` averaged over blocks, with the standard error in the column named `column` plus ` sem`. It refuses more than one row per box and window centre.
+- **`draw_subject_means(rows, ax, column)`** draws each subject's mean of a column over time, as a line over a band of one standard error, in the subject's colour.
+- **`draw_pair_means(rows, ax)`** draws one subject's mean of each pair's column over time in the subject's colour, telling the pairs apart by line style (`PAIR_STYLE`).
 - **`draw_reward_intervals(rows, ax, limit)`** draws each push as a point at its reward interval and its push interval, in its box's colour, on axes that both end at `limit`. A dashed line of unity splits the plot into a pale green triangle of rewarded pushes and a pale red one of unrewarded pushes. It refuses a row without a reward interval or a push interval.
 - **`draw_matching(rows, means, ax)`** draws one subject's `box_shares` rows as points at each box's reward share and push share, the means over blocks as large dots joined by a line, a dashed line of unity, and an open diamond on the x axis at each box's programmed share, taken from the means. A row without a share, as in a block without rewards, is not drawn. It refuses more than one mean per box.
+- **`draw_push_outcomes(rows, ax, column)`** draws each push as a triangle at its time and its value of a column, filled if rewarded. The raster uses it for its triangles, and `outcome_handles()` gives the legend's filled and open triangle.
+- **`draw_probabilities(rows, ax, column)`** draws each box's probability over time as a line from 0 to 1, stepped with `stepped=True` for a belief that changes only at a push.
 - **`kernel_density`** is the density behind each violin. It is fitted to the values in their own units, never to their logarithms.
-- **`BOX_FILL`** and **`BOX_SHADE`** are the box colours for every figure.
+- **`BOX_FILL`** and **`BOX_SHADE`** are the box colours for every figure. **`SUBJECT_FILL`** and **`SUBJECT_SHADE`** are the monkeys' colours, for figures that compare them.
 
 Rules the loader follows, which changes to it must keep:
 

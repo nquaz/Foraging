@@ -172,6 +172,56 @@ def draw_pushes_violin(rows, ax, column, log_scale=False, n_points=1000, seed=0)
     }
 
 
+def draw_push_outcomes(rows, ax, column):
+    """Draw each push as a triangle at its time, filled if it was rewarded.
+
+    A push is an upward triangle in its box's shade at its push time on the x axis
+    and its value of `column` on the y axis, filled if it was rewarded and open if
+    not. Where triangles overlap, a filled one is drawn over an open one, and a
+    later one over an earlier one. The triangles lie over any lines on the axes.
+
+    Args:
+        rows: One row per push, with columns "push times", "box", "reward outcomes"
+            and `column`.
+        ax: The `Axes` to draw on.
+        column: The column holding each push's place on the y axis.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns, or has a box that is not in
+            `BOX_SHADE`.
+    """
+    _require_columns(rows, ["push times", "box", "reward outcomes", column])
+    rows = rows.sort_values("push times", kind="stable")
+    # Open triangles go first, so that none of them hides a rewarded push.
+    for rewarded in [False, True]:
+        drawn = rows[rows["reward outcomes"] == rewarded]
+        colour = [BOX_SHADE[box] for box in drawn["box"]]
+        ax.scatter(
+            drawn["push times"],
+            drawn[column],
+            s=6**2,
+            marker="^",
+            facecolors=colour if rewarded else "white",
+            edgecolors=colour,
+            linewidths=1.2,
+            zorder=3,
+        )
+
+
+def outcome_handles():
+    """Make legend handles for the triangles of `draw_push_outcomes`.
+
+    Returns:
+        A dict from a reward outcome to a triangle in a neutral colour: True to a
+        filled one and False to an open one.
+    """
+    triangle = dict(linestyle="none", marker="^", markersize=6, markeredgewidth=1.2)
+    return {
+        True: Line2D([], [], color="0.25", **triangle),
+        False: Line2D([], [], color="0.25", markerfacecolor="white", **triangle),
+    }
+
+
 # The box positions on the rows of `draw_pushes_raster`, from top to bottom.
 RASTER_ROWS = ["NE", "S", "NW"]
 
@@ -218,20 +268,11 @@ def draw_pushes_raster(rows, ax):
         linestyle="--",
         zorder=1,
     )
-    # Open triangles go first, so that none of them hides a rewarded push.
-    for rewarded in [False, True]:
-        drawn = rows[rows["reward outcomes"] == rewarded]
-        colour = [BOX_SHADE[box] for box in drawn["box"]]
-        ax.scatter(
-            drawn["push times"],
-            [row_y[label] for label in drawn["box position label"]],
-            s=6**2,
-            marker="^",
-            facecolors=colour if rewarded else "white",
-            edgecolors=colour,
-            linewidths=1.2,
-            zorder=2,
-        )
+    draw_push_outcomes(
+        rows.assign(row=[row_y[label] for label in rows["box position label"]]),
+        ax,
+        "row",
+    )
 
     ax.set_yticks(list(row_y.values()), list(row_y))
     ax.set_ylim(-0.5, len(RASTER_ROWS) - 0.5)
@@ -239,11 +280,7 @@ def draw_pushes_raster(rows, ax):
     boxes = {
         box: Line2D([], [], color=BOX_SHADE[box], **triangle) for box in BOX_LABELS
     }
-    outcomes = {
-        True: Line2D([], [], color="0.25", **triangle),
-        False: Line2D([], [], color="0.25", markerfacecolor="white", **triangle),
-    }
-    return boxes, outcomes
+    return boxes, outcome_handles()
 
 
 # How opaque the band around a mean line is, so that bands show through each other.
@@ -275,24 +312,146 @@ def draw_rates(rows, ax, column):
     if rows.duplicated(["box", "window centre"]).any():
         raise ValueError("a box has more than one row at a window centre")
 
-    rows = rows.sort_values("window centre")
     for box, at_box in rows.groupby("box", observed=True):
-        mean, sem = at_box[column], at_box[f"{column} sem"]
-        ax.fill_between(
-            at_box["window centre"],
-            mean - sem,
-            mean + sem,
-            color=BOX_FILL[box],
-            alpha=BAND_ALPHA,
-            linewidth=0,
-            zorder=1,
-        )
-        ax.plot(
-            at_box["window centre"], mean, color=BOX_SHADE[box], linewidth=2, zorder=2
-        )
+        _draw_mean_band(at_box, ax, column, BOX_SHADE[box], BOX_FILL[box])
     return {
         box: Line2D([], [], color=BOX_SHADE[box], linewidth=2) for box in BOX_LABELS
     }
+
+
+# Each monkey's colours, for figures that compare them: a shade for lines and a
+# fill for bands. None is a box colour.
+SUBJECT_SHADE = {"dylan": "#e75a9c", "marco": "#17b3a6", "viktor": "#a583dc"}
+SUBJECT_FILL = {"dylan": "#f9c9df", "marco": "#b3e8e3", "viktor": "#ddd0f3"}
+
+
+def draw_subject_means(rows, ax, column):
+    """Draw each subject's mean of a column over time, with its standard error.
+
+    The x axis is the time of each window's centre. For each subject, a thick line
+    in its shade joins the means, over a semi-transparent band of the mean plus and
+    minus one standard error in its fill.
+
+    Args:
+        rows: One row per subject and window, with columns "subject", "window
+            centre", `column`, which is the mean over blocks, and `column` followed
+            by " sem", which is its standard error.
+        ax: The `Axes` to draw on.
+        column: The column holding the means.
+
+    Returns:
+        A dict from subject to a legend handle for it: its line.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns, or has a subject that is not
+            in `SUBJECT_SHADE`.
+        ValueError: If a subject has more than one row at a window centre.
+    """
+    _require_columns(rows, ["subject", "window centre", column, f"{column} sem"])
+    if rows.duplicated(["subject", "window centre"]).any():
+        raise ValueError("a subject has more than one row at a window centre")
+
+    handles = {}
+    for subject, of_subject in rows.groupby("subject"):
+        shade = SUBJECT_SHADE[subject]
+        _draw_mean_band(of_subject, ax, column, shade, SUBJECT_FILL[subject])
+        handles[subject] = Line2D([], [], color=shade, linewidth=2)
+    return handles
+
+
+# How the line of each pair of boxes is told apart where colour is the subject's.
+# A pair's means are drawn once per style in its list: fast vs slow is a cross at
+# every sixth window and a small open circle halfway between, with no line.
+PAIR_STYLE = {
+    "fast vs slow": [
+        dict(linestyle="none", marker="x", markersize=4.5, markevery=(0, 6)),
+        dict(
+            linestyle="none",
+            marker="o",
+            markersize=4,
+            markerfacecolor="white",
+            markevery=(3, 6),
+        ),
+    ],
+    "fast vs medium": [dict(linestyle="--")],
+    "medium vs slow": [dict(linestyle=":")],
+}
+
+
+def draw_pair_means(rows, ax):
+    """Draw one subject's mean of each pair's column over time, by line style.
+
+    The x axis is the time of each window's centre. Each pair of `PAIR_STYLE` has
+    its means drawn in the subject's shade and the pair's own style, a line or
+    markers, over a semi-transparent band of the mean plus and minus one standard
+    error in the subject's fill.
+
+    Args:
+        rows: One row per window, all from one subject, with columns "subject",
+            "window centre" and, for each pair, a column of that name with the mean
+            over blocks and one of that name followed by " sem" with its standard
+            error.
+        ax: The `Axes` to draw on.
+
+    Returns:
+        A dict from pair to a legend handle for it: a tuple with a line in a
+        neutral colour for each of the pair's styles. A legend shows a tuple's
+        lines side by side when given
+        `handler_map={tuple: HandlerTuple(ndivide=None)}`.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns, or has a subject that is not
+            in `SUBJECT_SHADE`.
+        ValueError: If the rows come from more than one subject, or have more than
+            one row at a window centre.
+    """
+    columns = [name for pair in PAIR_STYLE for name in (pair, f"{pair} sem")]
+    _require_columns(rows, ["subject", "window centre", *columns])
+    subjects = rows["subject"].unique()
+    if len(subjects) != 1:
+        raise ValueError(f"rows come from {len(subjects)} subjects, not one")
+    if rows["window centre"].duplicated().any():
+        raise ValueError("more than one row at a window centre")
+
+    shade, fill = SUBJECT_SHADE[subjects[0]], SUBJECT_FILL[subjects[0]]
+    handles = {}
+    for pair, styles in PAIR_STYLE.items():
+        _draw_mean_band(rows, ax, pair, shade, fill, styles)
+        handles[pair] = tuple(
+            Line2D([], [], color="0.25", linewidth=2, **{**style, "markevery": None})
+            for style in styles
+        )
+    return handles
+
+
+def _draw_mean_band(rows, ax, column, shade, fill, styles=({},)):
+    """Draw one line of means over the band of its standard error.
+
+    Args:
+        rows: One row per window, with columns "window centre", `column` and
+            `column` followed by " sem".
+        ax: The `Axes` to draw on.
+        column: The column holding the means.
+        shade: The line's colour.
+        fill: The band's colour.
+        styles: The means are drawn once for each of these, with it as keywords of
+            `Axes.plot`. Defaults to one solid line.
+    """
+    rows = rows.sort_values("window centre")
+    mean, sem = rows[column], rows[f"{column} sem"]
+    ax.fill_between(
+        rows["window centre"],
+        mean - sem,
+        mean + sem,
+        color=fill,
+        alpha=BAND_ALPHA,
+        linewidth=0,
+        zorder=1,
+    )
+    for style in styles:
+        ax.plot(
+            rows["window centre"], mean, color=shade, linewidth=2, zorder=2, **style
+        )
 
 
 # The pale backgrounds of the pushes that the reward rule rewards and does not.
@@ -460,3 +619,45 @@ def draw_matching(rows, means, ax):
         markeredgewidth=1.5,
     )
     return boxes, diamond
+
+
+def draw_probabilities(rows, ax, column, stepped=False):
+    """Draw each box's probability over time as a line in the box's shade.
+
+    The x axis is time and the y axis runs from 0 to 1. With `stepped`, a box's line
+    holds each value until the next row's time and then jumps, as a belief does that
+    changes only at a push. Otherwise straight lines join the values.
+
+    Args:
+        rows: One row per box and time, with columns "box", "time" and `column`.
+        ax: The `Axes` to draw on.
+        column: The column holding the probabilities.
+        stepped: Whether a value holds until the next one.
+
+    Returns:
+        A dict from box label to a legend handle for that box: its line.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+        ValueError: If a box has more than one row at a time, or a value is not a
+            probability.
+    """
+    _require_columns(rows, ["box", "time", column])
+    if rows.duplicated(["box", "time"]).any():
+        raise ValueError("a box has more than one row at a time")
+    if not rows[column].between(0, 1).all():
+        raise ValueError(f"{column} has a value outside 0 to 1")
+
+    rows = rows.sort_values("time")
+    for box, at_box in rows.groupby("box", observed=True):
+        ax.plot(
+            at_box["time"],
+            at_box[column],
+            color=BOX_SHADE[box],
+            linewidth=2,
+            drawstyle="steps-post" if stepped else "default",
+        )
+    ax.set_ylim(0, 1)
+    return {
+        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2) for box in BOX_LABELS
+    }

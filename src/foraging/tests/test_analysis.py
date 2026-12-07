@@ -1,9 +1,15 @@
 """The analysis functions on small made-up blocks whose counts can be checked by hand."""
 
+import numpy as np
 import pandas as pd
 import pytest
 
-from foraging.analysis import box_shares, sliding_rates
+from foraging.analysis import (
+    box_shares,
+    means_over_blocks,
+    sliding_means,
+    sliding_rates,
+)
 from foraging.data import BLOCK, BOX, BOX_LABELS
 
 
@@ -173,3 +179,75 @@ def test_a_block_without_rewards_has_no_reward_shares():
 def test_raises_for_a_block_without_one_schedule_per_box():
     with pytest.raises(ValueError, match="2 assigned schedules"):
         box_shares(scheduled_block(1, (15.0, 21.0), [("fast", True)]))
+
+
+def measured_block(number, pushes):
+    """Pushes of one block of dylan's session 20220104, each with a value.
+
+    Args:
+        number: The block number.
+        pushes: A list of (time, value).
+
+    Returns:
+        A table with one row per push.
+    """
+    times, values = zip(*pushes)
+    return pd.DataFrame(
+        {
+            "subject": "dylan",
+            "session": 20220104,
+            "block": number,
+            "push times": times,
+            "value": values,
+        }
+    )
+
+
+def test_sliding_means_average_the_pushes_in_each_window_of_each_block():
+    rows = pd.concat(
+        [
+            measured_block(1, [(1.0, 2.0), (4.0, 4.0), (12.0, 9.0)]),
+            measured_block(2, [(6.0, 1.0)]),
+        ]
+    )
+
+    means = sliding_means(rows, ["value"], end=20, width=10, step=5)
+
+    assert list(means) == [*BLOCK, "window centre", "pushes", "value"]
+    # The windows start at 0, 5 and 10 s. Block 1 has pushes in the first and the
+    # last two, and block 2 only in those starting at 0 and 5 s.
+    assert means["block"].tolist() == [1, 1, 1, 2, 2]
+    assert means["window centre"].tolist() == [5.0, 10.0, 15.0, 5.0, 10.0]
+    assert means["pushes"].tolist() == [2, 1, 1, 1, 1]
+    assert means["value"].tolist() == [3.0, 9.0, 9.0, 1.0, 1.0]
+
+
+def test_sliding_means_leave_out_a_push_after_the_last_window():
+    means = sliding_means(
+        measured_block(1, [(1.0, 2.0), (25.0, 7.0)]), ["value"], end=20, width=10
+    )
+
+    assert means["window centre"].tolist() == [5.0]
+    assert means["value"].tolist() == [2.0]
+
+
+def test_means_over_blocks_give_the_mean_and_its_standard_error():
+    rows = pd.DataFrame(
+        {
+            "subject": ["dylan"] * 4 + ["marco"],
+            "block": [1, 2, 1, 2, 1],
+            "window centre": [5.0, 5.0, 10.0, 10.0, 5.0],
+            "value": [1.0, 3.0, 4.0, 4.0, 7.0],
+        }
+    )
+
+    means = means_over_blocks(rows, ["value"], by=["subject", "window centre"])
+
+    assert list(means) == ["subject", "window centre", "value", "value sem"]
+    assert means["subject"].tolist() == ["dylan", "dylan", "marco"]
+    assert means["window centre"].tolist() == [5.0, 10.0, 5.0]
+    assert means["value"].tolist() == [2.0, 4.0, 7.0]
+    # The standard error of 1 and 3 is their standard deviation, 2 ** 0.5, over
+    # 2 ** 0.5. Marco has one block in the window, so his has none.
+    assert means["value sem"].iloc[:2].tolist() == pytest.approx([1.0, 0.0])
+    assert np.isnan(means["value sem"].iloc[2])

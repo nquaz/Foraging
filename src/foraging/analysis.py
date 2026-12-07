@@ -62,6 +62,73 @@ def sliding_rates(pushes, width=60.0, step=10.0):
     return pd.concat(tables, ignore_index=True).astype({"box": BOX})
 
 
+def sliding_means(rows, columns, end, width=60.0, step=10.0):
+    """Average per-push values in a window sliding through each block.
+
+    A window holds the pushes at or after its start and before its end. The first
+    window starts at 0, and each next one starts `step` seconds later, as long as it
+    ends no later than `end`. A block has a row for a window only if it has a push
+    in it: a mean is of the pushes there are, and a window without one has none.
+
+    Args:
+        rows: One row per push, with the block identity columns, "push times" and
+            `columns`.
+        columns: The columns to average.
+        end: Where the last window may end, in seconds on the block's clock.
+        width: The length of a window, in seconds.
+        step: How far each window starts after the previous one, in seconds.
+
+    Returns:
+        A new table with one row per block and window with a push, sorted in that
+        order. Its columns are the block identity columns, "window centre" (seconds
+        since the start of the block), "pushes" (how many are in the window) and
+        `columns`, each holding the mean over those pushes.
+    """
+    starts = step * np.arange(max(int((end - width) // step) + 1, 0))
+    tables = []
+    for key, block in rows.groupby(BLOCK):
+        times = block["push times"].to_numpy()
+        # One row per window and one column per push.
+        inside = (times >= starts[:, None]) & (times < starts[:, None] + width)
+        count = inside.sum(axis=1)
+        filled = count > 0
+        sums = inside[filled] @ block[columns].to_numpy(dtype=float)
+        tables.append(
+            pd.DataFrame(
+                {
+                    **dict(zip(BLOCK, key)),
+                    "window centre": (starts + width / 2)[filled],
+                    "pushes": count[filled],
+                    **dict(zip(columns, (sums / count[filled, None]).T)),
+                }
+            )
+        )
+    return pd.concat(tables, ignore_index=True)
+
+
+def means_over_blocks(rows, columns, by):
+    """Average each block's values over blocks, with the standard error.
+
+    Args:
+        rows: One row per block and whatever else identifies a value, such as a
+            window, with the columns of `by` and `columns`.
+        columns: The columns to average.
+        by: The columns that identify a mean, such as "subject" and "window
+            centre". Each row counts once, so a block weighs the same as any other.
+
+    Returns:
+        A new table with one row per combination of `by`, sorted by it. Each of
+        `columns` holds the mean over the rows, and the column of that name
+        followed by " sem" holds its standard error, which is missing for a single
+        row.
+    """
+    means = rows.groupby(by)[columns].agg(["mean", "sem"]).reset_index()
+    means.columns = [
+        name if kind in ("mean", "") else f"{name} sem" for name, kind in means.columns
+    ]
+    return means
+
+
 def box_shares(pushes):
     """Count each box's pushes and rewards in each block, as shares of the block's.
 

@@ -8,19 +8,27 @@ from matplotlib.collections import PathCollection, PolyCollection
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
+from foraging.belief import PAIRS
 from foraging.data import BOX, BOX_LABELS
 from foraging.plots import (
     BAND_ALPHA,
     BANDWIDTH_SCALE,
     BOX_FILL,
     BOX_SHADE,
+    PAIR_STYLE,
     REWARDED_TINT,
+    SUBJECT_FILL,
+    SUBJECT_SHADE,
     UNREWARDED_TINT,
     draw_matching,
+    draw_pair_means,
+    draw_probabilities,
+    draw_push_outcomes,
     draw_pushes_raster,
     draw_pushes_violin,
     draw_rates,
     draw_reward_intervals,
+    draw_subject_means,
     kernel_density,
 )
 
@@ -351,3 +359,173 @@ def test_matching_leaves_out_a_block_without_rewards():
         (0.3, 0.4),
         (0.5, 0.4),
     ]
+
+
+def probabilities():
+    """A probability for every box at three times."""
+    return pd.DataFrame(
+        {
+            "box": pd.Categorical(np.repeat(BOX_LABELS, 3), dtype=BOX),
+            "time": [0.0, 5.0, 9.0] * 3,
+            "available": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9],
+        }
+    )
+
+
+def test_probabilities_draw_a_line_for_each_box_between_0_and_1():
+    rows = probabilities()
+    ax = agg_axes()
+    handles = draw_probabilities(rows.sample(frac=1, random_state=0), ax, "available")
+
+    lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
+    assert lines == {
+        (BOX_SHADE[box], *at_box["available"])
+        for box, at_box in rows.groupby("box", observed=True)
+    }
+    assert all(list(line.get_xdata()) == [0.0, 5.0, 9.0] for line in ax.lines)
+    assert all(line.get_drawstyle() == "default" for line in ax.lines)
+    assert ax.get_ylim() == (0, 1)
+    assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
+
+
+def test_stepped_probabilities_hold_each_value_until_the_next():
+    ax = agg_axes()
+    draw_probabilities(probabilities(), ax, "available", stepped=True)
+
+    assert all(line.get_drawstyle() == "steps-post" for line in ax.lines)
+
+
+def test_probabilities_raise_for_a_missing_column_a_repeat_or_a_bad_value():
+    with pytest.raises(KeyError, match="available"):
+        draw_probabilities(
+            probabilities().drop(columns="available"), agg_axes(), "available"
+        )
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_probabilities(
+            pd.concat([probabilities(), probabilities()]), agg_axes(), "available"
+        )
+    with pytest.raises(ValueError, match="outside 0 to 1"):
+        draw_probabilities(
+            probabilities().assign(available=1.5), agg_axes(), "available"
+        )
+
+
+def test_push_outcomes_are_triangles_at_a_column_filled_if_rewarded():
+    rows = pd.DataFrame(
+        {
+            "push times": [1.0, 2.0, 3.0],
+            "box": pd.Categorical(["fast", "slow", "fast"], dtype=BOX),
+            "reward outcomes": [True, False, False],
+            "probability": [0.2, 0.5, 0.9],
+        }
+    )
+    ax = agg_axes()
+    draw_push_outcomes(rows, ax, "probability")
+
+    unrewarded, rewarded = ax.collections
+    assert unrewarded.get_offsets().tolist() == [[2.0, 0.5], [3.0, 0.9]]
+    assert [to_hex(colour) for colour in unrewarded.get_facecolor()] == ["#ffffff"]
+    assert [to_hex(colour) for colour in unrewarded.get_edgecolor()] == [
+        BOX_SHADE["slow"],
+        BOX_SHADE["fast"],
+    ]
+    assert rewarded.get_offsets().tolist() == [[1.0, 0.2]]
+    assert [to_hex(colour) for colour in rewarded.get_facecolor()] == [
+        BOX_SHADE["fast"]
+    ]
+
+    with pytest.raises(KeyError, match="probability"):
+        draw_push_outcomes(rows.drop(columns="probability"), agg_axes(), "probability")
+
+
+def subject_means():
+    """A mean and its standard error for two subjects in two windows."""
+    return pd.DataFrame(
+        {
+            "subject": ["dylan", "dylan", "viktor", "viktor"],
+            "window centre": [30.0, 40.0, 30.0, 40.0],
+            "entropy": [2.0, 1.5, 1.0, 0.5],
+            "entropy sem": 0.25,
+        }
+    )
+
+
+def test_subject_means_draw_a_line_over_a_band_for_each_subject():
+    rows = subject_means()
+    ax = agg_axes()
+    handles = draw_subject_means(rows.sample(frac=1, random_state=0), ax, "entropy")
+
+    lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
+    assert lines == {
+        (SUBJECT_SHADE["dylan"], 2.0, 1.5),
+        (SUBJECT_SHADE["viktor"], 1.0, 0.5),
+    }
+    bands = {}
+    for band in ax.collections:
+        y = band.get_paths()[0].vertices[:, 1]
+        bands[to_hex(band.get_facecolor()[0])] = (y.min(), y.max())
+    assert bands == {
+        SUBJECT_FILL["dylan"]: (1.25, 2.25),
+        SUBJECT_FILL["viktor"]: (0.25, 1.25),
+    }
+    assert {subject: to_hex(line.get_color()) for subject, line in handles.items()} == {
+        subject: SUBJECT_SHADE[subject] for subject in ["dylan", "viktor"]
+    }
+
+
+def test_subject_means_raise_for_a_missing_column_or_two_rows_at_a_window():
+    with pytest.raises(KeyError, match="entropy sem"):
+        draw_subject_means(
+            subject_means().drop(columns="entropy sem"), agg_axes(), "entropy"
+        )
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_subject_means(
+            pd.concat([subject_means(), subject_means()]), agg_axes(), "entropy"
+        )
+
+
+def pair_means(subject="marco"):
+    """A mean and its standard error for every pair in two windows of one subject."""
+    return pd.DataFrame(
+        {
+            "subject": subject,
+            "window centre": [30.0, 40.0],
+            "fast vs slow": [0.6, 0.9],
+            "fast vs slow sem": 0.05,
+            "fast vs medium": [0.5, 0.7],
+            "fast vs medium sem": 0.05,
+            "medium vs slow": [0.55, 0.8],
+            "medium vs slow sem": 0.05,
+        }
+    )
+
+
+def test_pair_means_draw_each_pair_in_its_style_and_the_subjects_colour():
+    ax = agg_axes()
+    handles = draw_pair_means(pair_means(), ax)
+
+    assert all(to_hex(line.get_color()) == SUBJECT_SHADE["marco"] for line in ax.lines)
+    drawn = {
+        (line.get_marker(), line.get_linestyle()): list(line.get_ydata())
+        for line in ax.lines
+    }
+    assert drawn == {
+        ("x", "None"): [0.6, 0.9],
+        ("o", "None"): [0.6, 0.9],
+        ("None", "--"): [0.5, 0.7],
+        ("None", ":"): [0.55, 0.8],
+    }
+    assert all(
+        to_hex(band.get_facecolor()[0]) == SUBJECT_FILL["marco"]
+        for band in ax.collections
+    )
+    assert list(handles) == list(PAIR_STYLE)
+    assert set(PAIR_STYLE) == set(PAIRS)
+    assert [line.get_marker() for line in handles["fast vs slow"]] == ["x", "o"]
+
+
+def test_pair_means_raise_for_two_subjects_or_a_missing_column():
+    with pytest.raises(ValueError, match="2 subjects"):
+        draw_pair_means(pd.concat([pair_means(), pair_means("viktor")]), agg_axes())
+    with pytest.raises(KeyError, match="medium vs slow sem"):
+        draw_pair_means(pair_means().drop(columns="medium vs slow sem"), agg_axes())
