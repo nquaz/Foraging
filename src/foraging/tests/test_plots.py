@@ -20,13 +20,13 @@ from foraging.plots import (
     SUBJECT_FILL,
     SUBJECT_SHADE,
     UNREWARDED_TINT,
+    draw_box_means,
     draw_matching,
     draw_pair_means,
     draw_probabilities,
     draw_push_outcomes,
     draw_pushes_raster,
     draw_pushes_violin,
-    draw_rates,
     draw_reward_intervals,
     draw_subject_means,
     kernel_density,
@@ -191,10 +191,10 @@ def mean_rates():
     )
 
 
-def test_rates_draw_a_mean_line_over_a_standard_error_band_for_each_box():
+def test_box_means_draw_a_mean_line_over_a_standard_error_band_for_each_box():
     rows = mean_rates()
     ax = agg_axes()
-    handles = draw_rates(rows.sample(frac=1, random_state=0), ax, "reward rate")
+    handles = draw_box_means(rows.sample(frac=1, random_state=0), ax, "reward rate")
 
     lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
     assert lines == {
@@ -216,14 +216,14 @@ def test_rates_draw_a_mean_line_over_a_standard_error_band_for_each_box():
     assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
 
 
-def test_rates_raise_without_a_needed_column_or_for_two_rows_at_a_window():
+def test_box_means_raise_without_a_needed_column_or_for_two_rows_at_a_window():
     with pytest.raises(KeyError, match="reward rate sem"):
-        draw_rates(
+        draw_box_means(
             mean_rates().drop(columns="reward rate sem"), agg_axes(), "reward rate"
         )
     two_subjects = pd.concat([mean_rates(), mean_rates()])
     with pytest.raises(ValueError, match="more than one row"):
-        draw_rates(two_subjects, agg_axes(), "push rate")
+        draw_box_means(two_subjects, agg_axes(), "push rate")
 
 
 def decided_pushes():

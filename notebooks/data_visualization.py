@@ -46,10 +46,10 @@ def _():
     from matplotlib.transforms import ScaledTranslation, blended_transform_factory
 
     from foraging.plots import (
+        draw_box_means,
         draw_matching,
         draw_pushes_raster,
         draw_pushes_violin,
-        draw_rates,
         draw_reward_intervals,
     )
 
@@ -59,7 +59,7 @@ def _():
         draw_matching,
         draw_pushes_raster,
         draw_pushes_violin,
-        draw_rates,
+        draw_box_means,
         draw_reward_intervals,
         plt,
     )
@@ -143,6 +143,15 @@ def _(box_labels, box_shares, pushes, sliding_rates):
     # The figures show the first 900 s, so later windows are left out here, where
     # they would otherwise stretch the y axes.
     _rates = _rates[_rates["window centre"] <= 900]
+    # Accuracy is the share of a box's pushes in a window that were rewarded: its
+    # reward rate over its push rate. A block has none in a window without a push at
+    # the box, and it is left out of that window's mean, so the number of blocks
+    # behind a mean changes over time.
+    _rates = _rates.assign(
+        accuracy=(_rates["reward rate"] / _rates["push rate"]).where(
+            _rates["push rate"] > 0
+        )
+    )
     mean_rates = (
         _rates.groupby(["subject", "box", "window centre"], observed=True)
         .agg(
@@ -151,6 +160,8 @@ def _(box_labels, box_shares, pushes, sliding_rates):
                 "push rate sem": ("push rate", "sem"),
                 "reward rate": ("reward rate", "mean"),
                 "reward rate sem": ("reward rate", "sem"),
+                "accuracy": ("accuracy", "mean"),
+                "accuracy sem": ("accuracy", "sem"),
             }
         )
         .reset_index()
@@ -236,21 +247,22 @@ def _(add_header, box_names, draw_pushes_raster, example_pushes, plt):
 
 
 @app.cell
-def _(add_header, box_names, draw_rates, initials, mean_rates, mo, plt):
-    # Each monkey's push rate (top) and reward rate (bottom) at each box over the
-    # first 15 minutes of a block. Each line is the mean over blocks, with a band of
-    # one standard error on either side.
+def _(add_header, box_names, draw_box_means, initials, mean_rates, mo, plt):
+    # Each monkey's push rate (top), reward rate (middle) and accuracy (bottom) at
+    # each box over the first 15 minutes of a block. Each line is the mean over
+    # blocks, with a band of one standard error on either side.
     _figures = []
     for _subject, _subject_rates in mean_rates.groupby("subject"):
-        _fig, (_top, _bottom) = plt.subplots(
-            2, 1, figsize=(10, 5), sharex=True, layout="constrained"
+        _fig, (_top, _middle, _bottom) = plt.subplots(
+            3, 1, figsize=(10, 7.5), sharex=True, layout="constrained"
         )
-        _handles = draw_rates(_subject_rates, _top, "push rate")
-        draw_rates(_subject_rates, _bottom, "reward rate")
-        _top.set(ylabel="push rate (s$^{-1}$)")
-        _bottom.set(ylabel="reward rate (s$^{-1}$)", xlabel="time (s)", xlim=(0, 900))
-        for _ax in (_top, _bottom):
-            _ax.set_ylim(bottom=0)
+        _handles = draw_box_means(_subject_rates, _top, "push rate")
+        draw_box_means(_subject_rates, _middle, "reward rate")
+        draw_box_means(_subject_rates, _bottom, "accuracy")
+        _top.set(ylabel="push rate (s$^{-1}$)", ylim=(0, None))
+        _middle.set(ylabel="reward rate (s$^{-1}$)", ylim=(0, None))
+        _bottom.set(ylabel="accuracy", ylim=(0, 1), xlabel="time (s)", xlim=(0, 900))
+        for _ax in (_top, _middle, _bottom):
             _ax.spines[["top", "right"]].set_visible(False)
         _fig.align_ylabels()
         add_header(
@@ -342,7 +354,7 @@ def _(
     draw_matching,
     draw_pushes_raster,
     draw_pushes_violin,
-    draw_rates,
+    draw_box_means,
     draw_reward_intervals,
     example_pushes,
     initials,
@@ -412,7 +424,9 @@ def _(
             _columns = slice(2 * _i, 2 * _i + 2)
 
             _ax = _fig.add_subplot(_grid[1, _columns])
-            draw_rates(mean_rates[mean_rates["subject"] == _subject], _ax, "push rate")
+            draw_box_means(
+                mean_rates[mean_rates["subject"] == _subject], _ax, "push rate"
+            )
             _ax.set_title(initials[_subject], loc="left", x=0.008, color="0.6", pad=7)
             _ax.set(xlim=(0, 900), xticks=range(0, 901, 300))
             _c.append(_ax)

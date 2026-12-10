@@ -287,8 +287,8 @@ def draw_pushes_raster(rows, ax):
 BAND_ALPHA = 0.6
 
 
-def draw_rates(rows, ax, column):
-    """Draw each box's mean of a rate column over time, with its standard error.
+def draw_box_means(rows, ax, column):
+    """Draw each box's mean of a column over time, with its standard error.
 
     The x axis is the time of each window's centre. For each box, a thick line in its
     shade joins the means, over a semi-transparent band of the mean plus and minus
@@ -299,7 +299,7 @@ def draw_rates(rows, ax, column):
             "window centre", `column`, which is the mean over blocks, and
             `column` followed by " sem", which is its standard error.
         ax: The `Axes` to draw on.
-        column: The column holding the mean rates.
+        column: The column holding the means.
 
     Returns:
         A dict from box label to a legend handle for that box: its line.
