@@ -158,9 +158,9 @@ def _(box_labels, box_shares, pushes, sliding_rates):
 
     # Each box's share of a block's pushes and of the rewards obtained in it, and
     # each monkey's mean over blocks, each block counting equally. Only the pushes
-    # made more than 450 s into a block are counted, and of those only the ones
+    # made more than 600 s into a block are counted, and of those only the ones
     # that `exclude` kept. A block without such a push has no shares.
-    shares = box_shares(monkey_pushes[monkey_pushes["push times"] > 450])
+    shares = box_shares(monkey_pushes[monkey_pushes["push times"] > 600])
     mean_shares = (
         shares.groupby(["subject", "box"], observed=True)[
             ["reward share", "push share", "programmed share"]
@@ -302,7 +302,7 @@ def _(box_names, draw_reward_intervals, initials, plt, repeated_pushes):
 def _(box_names, draw_matching, initials, mean_shares, plt, shares):
     # The matching law for each monkey in blocks with exponential schedules: each
     # box's share of a block's pushes against its share of the rewards obtained in
-    # the block, counting only the pushes made more than 450 s into the block. A
+    # the block, counting only the pushes made more than 600 s into the block. A
     # small point is one box in one block, and a large dot is a box's mean over
     # blocks. An open diamond on the x axis marks the share of the rewards
     # that a box's schedule offers. Both axes end at 0.8.
@@ -490,7 +490,7 @@ def _(mo):
     **(b)** Push intervals, the time between successive pushes of the same box, on a log axis. Each violin is a Gaussian kernel density fitted to the intervals in seconds, scaled to a common maximum width and overlaid with 1,000 randomly sampled intervals. Large dots mark medians. The first push of each box in a block is omitted.
     **(c)** Push rate at each box over the first 15 minutes of a block, counted in a 60 s window moved in 10 s steps. Lines are means over blocks and bands are ± 1 s.e.m.
     **(d)** A push is rewarded when its push interval is at least its reward interval, so rewarded pushes lie above the dashed line of unity (green) and unrewarded pushes below it (red). Reward intervals are capped at three times a box's schedule, which gives the vertical lines at 45, 63 and 105 s. Intervals beyond 120 s on either axis are not shown.
-    **(e)** The matching law. Each small point is one box in one block: the fraction of the block's pushes made at that box against the fraction of the block's rewards obtained there, counting only pushes made more than 450 s into the block. Large dots are means over blocks. On the dashed line of unity the two fractions are equal. Open diamonds on the x axis mark the fraction of rewards each schedule offers (0.47, 0.33 and 0.20).
+    **(e)** The matching law. Each small point is one box in one block: the fraction of the block's pushes made at that box against the fraction of the block's rewards obtained there, counting only pushes made more than 600 s into the block. Large dots are means over blocks. On the dashed line of unity the two fractions are equal. Open diamonds on the x axis mark the fraction of rewards each schedule offers (0.47, 0.33 and 0.20).
     """)
     return
 
