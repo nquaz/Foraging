@@ -17,17 +17,25 @@ def _():
         PAIRS,
         assignment_beliefs,
         belief_measures,
+        best_box_disagreements,
+        best_boxes,
+        choice_beliefs,
+        choice_shares,
         order_beliefs,
         reward_availability,
+        reward_expectations,
         schedule_beliefs,
     )
     from foraging.data import exclude, load_data
     from foraging.plots import (
+        draw_belief_choices,
         draw_pair_means,
         draw_probabilities,
         draw_push_outcomes,
         draw_pushes_raster,
+        draw_reward_expectations,
         draw_subject_means,
+        draw_subject_table,
         outcome_handles,
     )
 
@@ -36,11 +44,18 @@ def _():
         PAIRS,
         assignment_beliefs,
         belief_measures,
+        best_box_disagreements,
+        best_boxes,
+        choice_beliefs,
+        choice_shares,
+        draw_belief_choices,
         draw_pair_means,
         draw_probabilities,
         draw_push_outcomes,
         draw_pushes_raster,
+        draw_reward_expectations,
         draw_subject_means,
+        draw_subject_table,
         exclude,
         load_data,
         means_over_blocks,
@@ -51,6 +66,7 @@ def _():
         pd,
         plt,
         reward_availability,
+        reward_expectations,
         schedule_beliefs,
         sliding_means,
     )
@@ -133,8 +149,10 @@ def _(
     draw_pushes_raster(example_pushes, _top)
     _handles = draw_probabilities(is_fast, _middle, "probability", stepped=True)
     draw_probabilities(available, _bottom, "reward available")
-    _middle.set(ylabel="P(box is the fast one)")
-    _bottom.set(ylabel="P(reward is waiting)", xlabel="time (s)", xlim=(0, example_end))
+    _middle.set(ylabel=r"$\hat{P}$(box is the fast one)")
+    _bottom.set(
+        ylabel=r"$\hat{P}$(reward is waiting)", xlabel="time (s)", xlim=(0, example_end)
+    )
     for _ax in (_top, _middle, _bottom):
         _ax.spines[["top", "right"]].set_visible(False)
     _fig.align_ylabels()
@@ -175,8 +193,10 @@ def _(
     _handles = draw_probabilities(is_fast, _top, "probability", stepped=True)
     draw_push_outcomes(_on_line, _top, "probability")
     draw_probabilities(available, _bottom, "reward available")
-    _top.set(ylabel="P(box is the fast one)")
-    _bottom.set(ylabel="P(reward is waiting)", xlabel="time (s)", xlim=(0, example_end))
+    _top.set(ylabel=r"$\hat{P}$(box is the fast one)")
+    _bottom.set(
+        ylabel=r"$\hat{P}$(reward is waiting)", xlabel="time (s)", xlim=(0, example_end)
+    )
     for _ax in (_top, _bottom):
         _ax.spines[["top", "right"]].set_visible(False)
     _fig.align_ylabels()
@@ -196,13 +216,11 @@ def _(
 def _(assignment_beliefs, pushes):
     # The observer's belief at every push of the monkeys' blocks with exponential
     # schedules.
-    monkey_beliefs = assignment_beliefs(
-        pushes[
-            pushes["subject"].isin(["dylan", "marco", "viktor"])
-            & (pushes["shape"] == 1)
-        ]
-    )
-    return (monkey_beliefs,)
+    monkey_pushes = pushes[
+        pushes["subject"].isin(["dylan", "marco", "viktor"]) & (pushes["shape"] == 1)
+    ]
+    monkey_beliefs = assignment_beliefs(monkey_pushes)
+    return monkey_beliefs, monkey_pushes
 
 
 @app.cell
@@ -228,7 +246,7 @@ def _(draw_subject_means, mean_measures, plt):
     # gained at a push.
     _fig, _axes = plt.subplots(1, 3, figsize=(14, 4.2), layout="constrained")
     _labels = {
-        "true probability": "P(true assignment)",
+        "true probability": r"$\hat{P}$(true assignment)",
         "entropy": "entropy (bits)",
         "information gain": "information gain per push (bits)",
     }
@@ -253,8 +271,8 @@ def _(draw_subject_means, mean_measures, plt):
 @app.cell
 def _(
     HandlerTuple,
-    draw_pair_means,
     PAIRS,
+    draw_pair_means,
     means_over_blocks,
     monkey_beliefs,
     order_beliefs,
@@ -282,13 +300,137 @@ def _(
         _ax.set(xlabel="time (s)", xlim=(0, 900), ylim=(0.5, 1))
         _ax.set_xticks(range(0, 901, 300))
         _ax.spines[["top", "right"]].set_visible(False)
-    _axes[0].set(ylabel="P(pair in true order)")
+    _axes[0].set(ylabel=r"$\hat{P}$(pair in true order)")
     _fig.legend(
         _handles.values(),
         _handles.keys(),
         loc="outside upper right",
         ncols=3,
         handler_map={tuple: HandlerTuple(ndivide=None)},
+        frameon=False,
+    )
+    _fig
+    return
+
+
+@app.cell
+def _(
+    draw_reward_expectations,
+    monkey_beliefs,
+    monkey_pushes,
+    plt,
+    reward_expectations,
+):
+    # The pushes at which the observer was confidently wrong about the box it saw
+    # pushed: just before the push it gave at least 0.7 to one schedule that the
+    # box does not have. Each is drawn at the reward probability the observer
+    # expected and at the real one, which is what the visual cue shows. Both come
+    # from the time the box had waited, and differ only in the schedule.
+    _expected = reward_expectations(monkey_beliefs, monkey_pushes)
+    _mistaken = _expected[_expected["mistaken probability"] >= 0.7]
+
+    _fig, _axes = plt.subplots(
+        1, 3, figsize=(13, 5), sharex=True, sharey=True, layout="constrained"
+    )
+    for _ax, (_subject, _of_subject) in zip(_axes, _mistaken.groupby("subject")):
+        _boxes = draw_reward_expectations(_of_subject, _ax)
+        _ax.set_title(
+            _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
+        )
+        _ax.set(xlabel="believed reward probability")
+        _ax.spines[["top", "right"]].set_visible(False)
+    _axes[0].set(ylabel="real reward probability")
+    _fig.legend(
+        _boxes.values(),
+        [f"{box} box" for box in _boxes],
+        loc="outside upper right",
+        ncols=3,
+        handletextpad=0.1,
+        frameon=False,
+    )
+    _fig
+    return
+
+
+@app.cell
+def _(
+    best_box_disagreements,
+    best_boxes,
+    draw_subject_table,
+    made,
+    monkey_beliefs,
+    plt,
+):
+    # Which box the monkeys go to when the real reward probabilities, which the cue
+    # shows, and the observer's believed ones disagree about the best box. Only
+    # the pushes at which the monkey switched boxes are counted, and only where
+    # each side has one best box. The gap is how much better the chosen box was
+    # than the other side's best, by the side the monkey went with. A few choices
+    # go to the third box, so the two percentages do not quite add up to 100.
+    # Each number is the mean over a monkey's disagreements.
+    _disagreements = best_box_disagreements(best_boxes(monkey_beliefs, made))
+    _summary = (
+        _disagreements.assign(
+            **{
+                "% chose cue": 100 * _disagreements["chose real"],
+                "% chose belief": 100 * _disagreements["chose believed"],
+            }
+        )
+        .groupby("subject")[["% chose cue", "% chose belief", "gap"]]
+        .mean()
+        .reset_index()
+    )
+    for _column in ["% chose cue", "% chose belief"]:
+        _summary[_column] = _summary[_column].map("{:.0f}%".format)
+    _summary["gap"] = _summary["gap"].map("{:.3f}".format)
+
+    _fig, _ax = plt.subplots(figsize=(7.2, 2.3), layout="constrained")
+    _table = draw_subject_table(_summary, _ax)
+    _table.auto_set_font_size(False)
+    _table.set_fontsize(13)
+    _table.scale(1, 2.1)
+    _fig
+    return
+
+
+@app.cell
+def _(
+    choice_beliefs,
+    choice_shares,
+    draw_belief_choices,
+    monkey_beliefs,
+    monkey_pushes,
+    plt,
+):
+    # How often a monkey pushes a box, against the observer's belief just before
+    # the push that the box is the fast, the medium or the slow one. The colour is
+    # the box the belief is about. At every push each of the three boxes has the
+    # three beliefs, and each of those nine counts once in its belief's range, as
+    # pushed or not: one box in three is pushed, so one third is no relation. The
+    # beliefs are grouped in ten equal ranges and drawn at the middle of each, and
+    # the plots show the upper half of them. A share is over all of a monkey's
+    # pushes, pooled across blocks, with a band of one standard error that treats
+    # them as independent.
+    _shares = choice_shares(
+        choice_beliefs(monkey_beliefs, monkey_pushes), by=["subject"]
+    )
+
+    _fig, _axes = plt.subplots(
+        1, 3, figsize=(13, 4.4), sharex=True, sharey=True, layout="constrained"
+    )
+    for _ax, (_subject, _of_subject) in zip(_axes, _shares.groupby("subject")):
+        _handles = draw_belief_choices(_of_subject, _ax)
+        _ax.set_title(
+            _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
+        )
+        _ax.set(xlabel="belief", ylim=(0, 0.6), xlim=(0.5, 1))
+        _ax.spines[["top", "right"]].set_visible(False)
+    _axes[0].set(ylabel="P(push box)")
+    _fig.legend(
+        _handles.values(),
+        [rf"$\hat{{P}}$({box})" for box in _handles],
+        loc="outside upper right",
+        ncols=3,
         frameon=False,
     )
     _fig

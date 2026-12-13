@@ -20,6 +20,7 @@ from foraging.plots import (
     SUBJECT_FILL,
     SUBJECT_SHADE,
     UNREWARDED_TINT,
+    draw_belief_choices,
     draw_matching,
     draw_pair_means,
     draw_probabilities,
@@ -27,8 +28,10 @@ from foraging.plots import (
     draw_pushes_raster,
     draw_pushes_violin,
     draw_rates,
+    draw_reward_expectations,
     draw_reward_intervals,
     draw_subject_means,
+    draw_subject_table,
     kernel_density,
 )
 
@@ -529,3 +532,93 @@ def test_pair_means_raise_for_two_subjects_or_a_missing_column():
         draw_pair_means(pd.concat([pair_means(), pair_means("viktor")]), agg_axes())
     with pytest.raises(KeyError, match="medium vs slow sem"):
         draw_pair_means(pair_means().drop(columns="medium vs slow sem"), agg_axes())
+
+
+def test_reward_expectations_are_open_circles_in_box_colours_on_unit_axes():
+    rows = pd.DataFrame(
+        {
+            "box": pd.Categorical(["fast", "slow"], dtype=BOX),
+            "believed reward probability": [0.2, 0.7],
+            "reward probability": [0.4, 0.5],
+        }
+    )
+    ax = agg_axes()
+    handles = draw_reward_expectations(rows, ax)
+
+    (points,) = ax.collections
+    drawn = dict(
+        zip(
+            map(tuple, points.get_offsets().tolist()),
+            map(to_hex, points.get_edgecolor()),
+        )
+    )
+    assert drawn == {(0.2, 0.4): BOX_SHADE["fast"], (0.7, 0.5): BOX_SHADE["slow"]}
+    assert len(points.get_facecolor()) == 0
+    assert (ax.get_xlim(), ax.get_ylim()) == ((0, 1), (0, 1))
+    assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
+
+    with pytest.raises(KeyError, match="reward probability"):
+        draw_reward_expectations(rows.drop(columns="reward probability"), agg_axes())
+
+
+def test_subject_table_has_a_row_per_subject_in_its_colours():
+    rows = pd.DataFrame(
+        {
+            "subject": ["dylan", "viktor"],
+            "% chose cue": ["36%", "46%"],
+            "gap": ["0.07", "0.06"],
+        }
+    )
+    ax = agg_axes()
+    table = draw_subject_table(rows, ax)
+
+    cells = table.get_celld()
+    text = {place: cell.get_text().get_text() for place, cell in cells.items()}
+    assert [text[0, column] for column in range(3)] == ["subject", "% chose cue", "gap"]
+    assert [text[1, column] for column in range(3)] == ["D", "36%", "0.07"]
+    assert [text[2, column] for column in range(3)] == ["V", "46%", "0.06"]
+    assert to_hex(cells[1, 0].get_facecolor()) == SUBJECT_SHADE["dylan"]
+    assert to_hex(cells[1, 1].get_facecolor()) == SUBJECT_FILL["dylan"]
+    assert to_hex(cells[2, 2].get_facecolor()) == SUBJECT_FILL["viktor"]
+
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_subject_table(pd.concat([rows, rows]), agg_axes())
+
+
+def belief_choices():
+    """A share pushed and its standard error for every believed box at two beliefs."""
+    return pd.DataFrame(
+        {
+            "believed box": pd.Categorical(np.repeat(BOX_LABELS, 2), dtype=BOX),
+            "belief": [0.25, 0.75] * 3,
+            "pushed": [0.3, 0.5, 0.35, 0.3, 0.4, 0.25],
+            "pushed sem": 0.05,
+        }
+    )
+
+
+def test_belief_choices_draw_a_marked_line_over_a_band_for_each_believed_box():
+    rows = belief_choices()
+    ax = agg_axes()
+    handles = draw_belief_choices(rows.sample(frac=1, random_state=0), ax)
+
+    lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
+    assert lines == {
+        (BOX_SHADE["fast"], 0.3, 0.5),
+        (BOX_SHADE["medium"], 0.35, 0.3),
+        (BOX_SHADE["slow"], 0.4, 0.25),
+    }
+    assert all(list(line.get_xdata()) == [0.25, 0.75] for line in ax.lines)
+    assert all(line.get_marker() == "o" for line in ax.lines)
+    assert {to_hex(band.get_facecolor()[0]) for band in ax.collections} == set(
+        BOX_FILL.values()
+    )
+    assert ax.get_xlim() == (0, 1)
+    assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
+
+
+def test_belief_choices_raise_for_a_missing_column_or_two_rows_at_a_belief():
+    with pytest.raises(KeyError, match="pushed sem"):
+        draw_belief_choices(belief_choices().drop(columns="pushed sem"), agg_axes())
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_belief_choices(pd.concat([belief_choices()] * 2), agg_axes())

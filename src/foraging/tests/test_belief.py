@@ -11,12 +11,17 @@ from foraging.belief import (
     assignments,
     availability_belief,
     belief_measures,
+    best_box_disagreements,
+    best_boxes,
+    choice_beliefs,
+    choice_shares,
     order_beliefs,
     reward_availability,
+    reward_expectations,
     reward_probability,
     schedule_beliefs,
 )
-from foraging.data import BLOCK, BOX_POSITIONS
+from foraging.data import BLOCK, BOX, BOX_LABELS, BOX_POSITIONS
 
 SCHEDULES = (15.0, 21.0, 35.0)
 
@@ -46,6 +51,11 @@ def block(number, pushes, schedules=SCHEDULES, shape=1):
             "push times": times,
             "push intervals": waits,
             "box position": positions,
+            "box position label": [BOX_POSITIONS[i] for i in positions],
+            "box": [
+                BOX_LABELS[sorted(schedules).index(schedules[i])] for i in positions
+            ],
+            "schedule": [schedules[i] for i in positions],
             "reward outcomes": rewarded,
         }
     )
@@ -371,3 +381,233 @@ def test_order_beliefs_are_one_half_for_a_belief_that_knows_nothing():
     beliefs["after"] = beliefs["before"]
 
     assert order_beliefs(beliefs)[PAIRS].values.tolist() == [pytest.approx([0.5] * 3)]
+
+
+def test_reward_expectations_compare_the_believed_probability_with_the_real_one():
+    pushes = block(1, [(10.0, 0, 10.0, True), (30.0, 0, 20.0, False)])
+    beliefs = assignment_beliefs(pushes)
+
+    expected = reward_expectations(beliefs, pushes)
+
+    assert list(expected) == [
+        *BLOCK,
+        "push #",
+        "push times",
+        "box",
+        "reward outcomes",
+        "reward probability",
+        "believed reward probability",
+        "mistaken schedule",
+        "mistaken probability",
+    ]
+    assert expected["box"].tolist() == ["fast", "fast"]
+    assert expected["reward outcomes"].tolist() == [True, False]
+    # S really has the 15 s schedule, and had waited 10 s and then 20 s.
+    assert expected["reward probability"].tolist() == pytest.approx(
+        [1 - np.exp(-10 / 15), 1 - np.exp(-20 / 15)]
+    )
+    # Before the first push every schedule is equally likely at S.
+    start = np.mean([1 - np.exp(-10 / schedule) for schedule in SCHEDULES])
+    assert expected["believed reward probability"].iloc[0] == pytest.approx(start)
+    assert expected["mistaken probability"].iloc[0] == pytest.approx(1 / 3)
+    # Before the second, the belief is the one the first push left.
+    second = beliefs[beliefs["push #"] == 2]
+    believed = (second["before"] * (1 - np.exp(-20 / second["S"]))).sum()
+    assert expected["believed reward probability"].iloc[1] == pytest.approx(believed)
+    # The reward made the 21 s schedule the likelier of the two wrong ones.
+    by_schedule = second.groupby("S")["before"].sum()
+    assert expected["mistaken schedule"].iloc[1] == 21.0
+    assert expected["mistaken probability"].iloc[1] == pytest.approx(by_schedule[21.0])
+
+
+def test_reward_expectations_raise_for_a_push_that_is_not_in_the_pushes():
+    pushes = block(1, [(10.0, 0, 10.0, True), (30.0, 0, 20.0, False)])
+
+    with pytest.raises(ValueError, match="not in the pushes"):
+        reward_expectations(assignment_beliefs(pushes), pushes.iloc[:1])
+
+
+def test_best_boxes_compare_the_real_and_the_believed_best_before_each_push():
+    pushes = block(
+        1, [(10.0, 0, 10.0, True), (30.0, 1, 30.0, False), (40.0, 2, 40.0, True)]
+    ).assign(**{"stay/switch": ["stay", "switch", "switch"]})
+    beliefs = assignment_beliefs(pushes)
+
+    best = best_boxes(beliefs, pushes)
+
+    assert list(best) == [
+        *BLOCK,
+        "push #",
+        "push times",
+        "stay/switch",
+        "pushed",
+        "real best",
+        "believed best",
+        "real gap",
+        "believed gap",
+    ]
+    assert best["pushed"].tolist() == ["S", "NE", "NW"]
+    assert best["stay/switch"].tolist() == ["stay", "switch", "switch"]
+    # Before the first push every position has waited 10 s and the belief knows
+    # nothing, so it finds them equal and has no best box, while S really has the
+    # shortest schedule.
+    assert best.loc[0, "real best"] == "S"
+    assert pd.isna(best.loc[0, "believed best"])
+    assert np.isnan(best.loc[0, "real gap"]) and np.isnan(best.loc[0, "believed gap"])
+    # Before the third push S has waited 30 s, NE 10 s and NW 40 s.
+    waited = np.array([30.0, 10.0, 40.0])
+    real = 1 - np.exp(-waited / np.array(SCHEDULES))
+    third = beliefs[beliefs["push #"] == 3]
+    believed = np.array(
+        [
+            (third["before"] * (1 - np.exp(-wait / third[position]))).sum()
+            for wait, position in zip(waited, BOX_POSITIONS)
+        ]
+    )
+    real_best, believed_best = real.argmax(), believed.argmax()
+    assert best.loc[2, "real best"] == BOX_POSITIONS[real_best]
+    assert best.loc[2, "believed best"] == BOX_POSITIONS[believed_best]
+    assert best.loc[2, "real gap"] == pytest.approx(
+        real[real_best] - real[believed_best]
+    )
+    assert best.loc[2, "believed gap"] == pytest.approx(
+        believed[believed_best] - believed[real_best]
+    )
+    # The two disagree here: S is really the best, and NW is believed to be.
+    assert (real_best, believed_best) == (0, 2)
+    assert best.loc[2, "real gap"] > 0 and best.loc[2, "believed gap"] > 0
+
+
+def test_best_boxes_count_the_wait_from_every_push_made():
+    made = block(
+        1, [(10.0, 0, 10.0, True), (70.0, 0, 60.0, False), (75.0, 1, 75.0, True)]
+    ).assign(**{"stay/switch": ["stay", "stay", "switch"]})
+    kept = made.iloc[[0, 2]]
+
+    best = best_boxes(assignment_beliefs(kept), made)
+
+    # Before the push at 75 s, S was last pushed at 70 s, by the push left out.
+    # It has waited 5 s, so it is neither side's best.
+    assert best["push #"].tolist() == [1, 3]
+    assert best.loc[1, "real best"] != "S"
+    assert best.loc[1, "believed best"] != "S"
+
+
+def test_choice_beliefs_pair_each_belief_about_a_box_with_whether_it_was_pushed():
+    # NE really has the fast schedule, S the medium one and NW the slow one.
+    pushes = block(
+        1, [(10.0, 1, 10.0, True), (14.0, 2, 14.0, False)], schedules=(21.0, 15.0, 35.0)
+    )
+    beliefs = assignment_beliefs(pushes)
+
+    choices = choice_beliefs(beliefs, pushes)
+
+    assert list(choices) == [
+        *BLOCK,
+        "push #",
+        "push times",
+        "box position label",
+        "box",
+        "believed box",
+        "belief",
+        "pushed",
+    ]
+    assert len(choices) == 2 * 3 * 3
+    first, second = choices[choices["push #"] == 1], choices[choices["push #"] == 2]
+    assert first["box position label"].tolist() == [
+        position for position in BOX_POSITIONS for _ in range(3)
+    ]
+    assert first["believed box"].tolist() == BOX_LABELS * 3
+    assert first["box"].tolist() == ["medium"] * 3 + ["fast"] * 3 + ["slow"] * 3
+    # Before the first push the observer knows nothing. The push was at NE.
+    assert first["belief"].tolist() == pytest.approx([1 / 3] * 9)
+    assert first["pushed"].tolist() == [False] * 3 + [True] * 3 + [False] * 3
+    # Before the second, at NW, the belief is the one the first push left.
+    left = beliefs[beliefs["push #"] == 2]
+    fast_at_ne = left.loc[left["NE"] == 15.0, "before"].sum()
+    at_ne = second[second["box position label"] == "NE"]
+    assert at_ne["belief"].iloc[0] == pytest.approx(fast_at_ne)
+    assert at_ne["belief"].sum() == pytest.approx(1)
+    assert second["pushed"].tolist() == [False] * 6 + [True] * 3
+
+
+def test_choice_beliefs_raise_for_a_push_that_is_not_in_the_pushes():
+    pushes = block(1, [(10.0, 0, 10.0, True), (30.0, 0, 20.0, False)])
+
+    with pytest.raises(ValueError, match="not in the pushes"):
+        choice_beliefs(assignment_beliefs(pushes), pushes.iloc[:1])
+
+
+def test_best_box_disagreements_keep_the_switches_where_the_two_bests_differ():
+    best = pd.DataFrame(
+        {
+            "subject": "dylan",
+            "session": 20220104,
+            "block": 1,
+            "push #": range(1, 7),
+            "push times": [5.0, 10.0, 15.0, 20.0, 25.0, 30.0],
+            "stay/switch": ["switch", "switch", "switch", "stay", "switch", "switch"],
+            "pushed": ["S", "NE", "NW", "S", "S", "S"],
+            "real best": ["S", "S", "S", "S", "S", "S"],
+            "believed best": ["NE", "NE", "NE", "NE", "S", None],
+            "real gap": [0.1, 0.2, 0.3, 0.4, 0.0, np.nan],
+            "believed gap": [0.01, 0.02, 0.03, 0.04, 0.0, np.nan],
+        }
+    )
+
+    disagreements = best_box_disagreements(best)
+
+    assert list(disagreements) == [
+        *BLOCK,
+        "push #",
+        "push times",
+        "chose real",
+        "chose believed",
+        "gap",
+    ]
+    # Push 4 repeats a box, at push 5 the two agree, and at push 6 the belief has
+    # no best box.
+    assert disagreements["push #"].tolist() == [1, 2, 3]
+    assert disagreements["chose real"].tolist() == [True, False, False]
+    assert disagreements["chose believed"].tolist() == [False, True, False]
+    # The gap is the real one, then the believed one, then none for the third box.
+    assert disagreements["gap"].tolist()[:2] == [0.1, 0.02]
+    assert np.isnan(disagreements["gap"].iloc[2])
+
+
+def test_choice_shares_pool_the_rows_in_each_range_of_belief():
+    choices = pd.DataFrame(
+        {
+            "subject": "dylan",
+            "believed box": pd.Categorical(["fast"] * 5 + ["slow"], dtype=BOX),
+            "belief": [0.0, 0.09, 0.1, 0.95, 1.0, 0.95],
+            "pushed": [True, False, True, True, False, False],
+        }
+    )
+
+    shares = choice_shares(choices, by=["subject"])
+
+    assert list(shares) == ["subject", "believed box", "belief", "pushed", "pushed sem"]
+    assert shares["believed box"].tolist() == ["fast", "fast", "fast", "slow"]
+    # The ranges are 0 to 0.1, 0.1 to 0.2 and so on, each without its upper edge,
+    # except that the last holds a belief of 1.
+    assert shares["belief"].tolist() == pytest.approx([0.05, 0.15, 0.95, 0.95])
+    assert shares["pushed"].tolist() == [0.5, 1.0, 0.5, 0.0]
+    # The standard error of one pushed and one not is 0.5.
+    assert shares["pushed sem"].iloc[0] == pytest.approx(0.5)
+
+
+def test_choice_shares_take_the_number_of_ranges():
+    choices = pd.DataFrame(
+        {
+            "subject": "dylan",
+            "believed box": pd.Categorical(["fast"] * 4, dtype=BOX),
+            "belief": [0.1, 0.4, 0.6, 0.9],
+            "pushed": [True, False, True, True],
+        }
+    )
+
+    shares = choice_shares(choices, by=["subject"], n_ranges=2)
+
+    assert shares["belief"].tolist() == [0.25, 0.75]
+    assert shares["pushed"].tolist() == [0.5, 1.0]

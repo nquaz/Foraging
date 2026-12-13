@@ -389,6 +389,364 @@ def schedule_beliefs(beliefs):
     ].reset_index(drop=True)
 
 
+def choice_beliefs(beliefs, pushes):
+    """Pair what the observer believed of each box with whether it was pushed next.
+
+    Just before a push, the observer gives each box position a probability of
+    having each of the block's schedules. Naming a schedule by its rank, these are
+    its beliefs that the position is the fast, the medium and the slow box. Each
+    is set beside whether the subject then pushed that position.
+
+    Args:
+        beliefs: The table from `assignment_beliefs`.
+        pushes: The pushes it was made from, with the block identity columns,
+            "push #" and "box".
+
+    Returns:
+        A new table with one row per block, push, box position and believed box,
+        sorted in that order by push time. Its columns are the block identity
+        columns, "push #", "push times", "box position label", "box" (the label
+        the position really has), "believed box" (the label the belief is about),
+        "belief" (its probability just before the push) and "pushed" (whether the
+        push was at this position). Of a push's rows, three have "pushed" set: the
+        pushed position's.
+
+    Raises:
+        ValueError: If a push of `beliefs` is not in `pushes`.
+    """
+    push = [*BLOCK, "push #"]
+    rows = schedule_beliefs(beliefs)
+    # A position's rows are sorted by schedule, so they run from fast to slow.
+    rank = rows.groupby([*push, "box position label"], sort=False).cumcount()
+    rows = rows.assign(**{"believed box": np.array(BOX_LABELS)[rank]}).astype(
+        {"believed box": BOX}
+    )
+    rows = rows.merge(
+        pushes[[*push, "box"]].rename(columns={"box": "pushed box"}),
+        on=push,
+        how="left",
+        validate="m:1",
+    )
+    if rows["pushed box"].isna().any():
+        raise ValueError("a push of the beliefs is not in the pushes")
+    rows = rows.assign(
+        belief=rows["before"],
+        pushed=rows["box"].astype(str) == rows["pushed box"].astype(str),
+    )
+    return rows[
+        [
+            *push,
+            "push times",
+            "box position label",
+            "box",
+            "believed box",
+            "belief",
+            "pushed",
+        ]
+    ]
+
+
+def choice_shares(choices, by, n_ranges=10):
+    """Give how often a box was pushed in each range of the belief about it.
+
+    The beliefs from 0 to 1 are cut into `n_ranges` equal ranges. A range holds the
+    beliefs from its lower edge up to, but not including, its upper edge, and the
+    last one also holds a belief of 1. Every row of `choices` counts once in its
+    belief's range, as pushed or not, so the share pools the pushes of every block.
+    Its standard error treats them as independent.
+
+    Args:
+        choices: The table from `choice_beliefs`.
+        by: The columns that identify a set of shares, such as "subject".
+        n_ranges: How many ranges to cut the beliefs into.
+
+    Returns:
+        A new table with one row per combination of `by`, believed box and range
+        that has a row, sorted in that order. Its columns are those of `by`,
+        "believed box", "belief" (the middle of the range), "pushed" (the share of
+        the rows that were pushed) and "pushed sem" (its standard error).
+    """
+    width = 1 / n_ranges
+    in_range = np.clip((choices["belief"] // width).astype(int), 0, n_ranges - 1)
+    return (
+        choices.assign(belief=(in_range + 0.5) * width)
+        .groupby([*by, "believed box", "belief"], observed=True)["pushed"]
+        .agg(["mean", "sem"])
+        .reset_index()
+        .rename(columns={"mean": "pushed", "sem": "pushed sem"})
+    )
+
+
+def reward_expectations(beliefs, pushes):
+    """Compare the reward probability the observer expects at each push with the real one.
+
+    The real reward probability of a push is the `reward_probability` of the time
+    its box had waited under the schedule the box really has. The visual cue shows
+    this value. The believed one is that probability averaged over the schedules
+    the observer thinks the box may have, by their probabilities just before the
+    push. The two differ only when the observer is unsure of, or wrong about, the
+    pushed box's schedule.
+
+    The mistaken schedule is the wrong schedule the observer finds most likely for
+    the pushed box just before the push, and the mistaken probability is how likely
+    it finds it. A push with a high mistaken probability is one where the observer
+    is confidently wrong about the box.
+
+    Args:
+        beliefs: The table from `assignment_beliefs`.
+        pushes: The pushes it was made from, with the block identity columns and
+            "push #", "box position", "box", "schedule", "shape", "push intervals"
+            and "reward outcomes".
+
+    Returns:
+        A new table with one row per block and push, sorted by block and push time.
+        Its columns are the block identity columns, "push #", "push times", "box",
+        "reward outcomes", "reward probability", "believed reward probability",
+        "mistaken schedule" and "mistaken probability".
+
+    Raises:
+        ValueError: If a push of `beliefs` is not in `pushes`.
+    """
+    push = [*BLOCK, "push #"]
+    described = [*push, "box position", "box", "schedule", "shape", "push intervals"]
+    rows = beliefs.merge(
+        pushes[[*described, "reward outcomes"]], on=push, how="left", validate="m:1"
+    )
+    if rows["box position"].isna().any():
+        raise ValueError("a push of the beliefs is not in the pushes")
+
+    # The schedule each assignment gives the pushed position.
+    given = rows[BOX_POSITIONS].to_numpy()[
+        np.arange(len(rows)), rows["box position"].to_numpy(dtype=int)
+    ]
+    waiting = reward_probability(rows["push intervals"], given, rows["shape"])
+    rows = rows.assign(given=given, believed=rows["before"] * waiting)
+
+    per_push = rows.groupby(push, sort=False)
+    expected = per_push[["push times", "box", "reward outcomes"]].first()
+    pushed = per_push[["push intervals", "schedule", "shape"]].first()
+    expected["reward probability"] = reward_probability(
+        pushed["push intervals"], pushed["schedule"], pushed["shape"]
+    )
+    expected["believed reward probability"] = per_push["believed"].sum()
+    # The probability of each wrong schedule for the pushed box, and the largest.
+    wrong = (
+        rows[rows["given"] != rows["schedule"]]
+        .groupby([*push, "given"], sort=False)["before"]
+        .sum()
+        .reset_index()
+        .sort_values("before", kind="stable")
+        .drop_duplicates(push, keep="last")
+        .set_index(push)
+    )
+    expected["mistaken schedule"] = wrong["given"]
+    expected["mistaken probability"] = wrong["before"]
+    return (
+        expected.reset_index()
+        .sort_values([*BLOCK, "push times"], kind="stable")
+        .reset_index(drop=True)
+    )
+
+
+def _by_push(block):
+    """Lay one block's beliefs out with a row per push and a column per assignment.
+
+    Args:
+        block: The rows of `assignment_beliefs` for one block, in the order that
+            function returns them.
+
+    Returns:
+        A tuple (possible, numbers, times, before, after). `possible` has a row per
+        assignment with the schedule it gives each box position. `numbers` and
+        `times` are the pushes' "push #" and "push times". `before` and `after`
+        have a row per push and a column per assignment.
+    """
+    block = block.sort_values("push times", kind="stable")
+    possible = block.drop_duplicates(BOX_POSITIONS)[BOX_POSITIONS].to_numpy()
+    n_possible = len(possible)
+    return (
+        possible,
+        block["push #"].to_numpy()[::n_possible],
+        block["push times"].to_numpy()[::n_possible],
+        block["before"].to_numpy().reshape(-1, n_possible),
+        block["after"].to_numpy().reshape(-1, n_possible),
+    )
+
+
+def _waited(made, times, counting_a_push_then):
+    """Give how long each box position had waited at each of some times.
+
+    Args:
+        made: Every push made in one block, with "push times" and "box position".
+        times: The times, in seconds on the block's clock.
+        counting_a_push_then: Whether a push made exactly at a time has already
+            restarted its box's wait.
+
+    Returns:
+        An array with a row per time and a column per box position: the seconds
+        since the position's last push, or since the block started.
+    """
+    waited = np.empty((len(times), len(BOX_POSITIONS)))
+    for position in range(len(BOX_POSITIONS)):
+        at_position = np.sort(
+            made.loc[made["box position"] == position, "push times"].to_numpy()
+        )
+        earlier = np.searchsorted(
+            at_position, times, side="right" if counting_a_push_then else "left"
+        )
+        waited[:, position] = times - np.concatenate([[0.0], at_position])[earlier]
+    return waited
+
+
+def _believed(held, waited, possible, shape):
+    """Average each position's reward probability over the assignments.
+
+    Args:
+        held: The belief at each time: a row per time, a column per assignment.
+        waited: The array from `_waited` for the same times.
+        possible: The schedule each assignment gives each position.
+        shape: The gamma shape of the block's schedules.
+
+    Returns:
+        An array with a row per time and a column per box position.
+    """
+    under = reward_probability(waited[:, None, :], possible[None, :, :], shape)
+    return (held[:, :, None] * under).sum(axis=1)
+
+
+def _best(probabilities):
+    """Find each row's largest probability, unless two share it.
+
+    Args:
+        probabilities: An array with a row per push and a column per position.
+
+    Returns:
+        The index of each row's largest value, or -1 where the two largest are
+        equal, so that no position is the best.
+    """
+    ordered = np.sort(probabilities, axis=1)
+    tied = np.isclose(ordered[:, -1], ordered[:, -2], rtol=0, atol=1e-12)
+    return np.where(tied, -1, probabilities.argmax(axis=1))
+
+
+def best_boxes(beliefs, made):
+    """Find the box most likely to pay just before each push, really and as believed.
+
+    Just before a push, every box position has waited some time since its last
+    push. Its real reward probability is the `reward_probability` of that time
+    under the schedule it really has, which is what the visual cue shows. Its
+    believed one is that probability averaged over the observer's belief just
+    before the push. The real best box is the position with the highest real
+    probability, and the believed best the one with the highest believed
+    probability. Where two positions share the highest, as two boxes do that the
+    observer cannot yet tell apart, there is no best box and it is missing.
+
+    Where the two differ, each side has a gap: how much better its own best box
+    looks to it than the other side's best box. The real gap is the real
+    probability of the real best minus that of the believed best. The believed
+    gap is the believed probability of the believed best minus that of the real
+    best. Both are 0 where the two agree and missing where either has no best.
+
+    Args:
+        beliefs: The table from `assignment_beliefs`, with its rows in the order
+            that function returns them.
+        made: One row per push made in its blocks, including the ones left out of
+            `beliefs`, with the block identity columns and "push #", "push times",
+            "box position", "box position label", "stay/switch", "assigned
+            schedules" and "shape". Any push restarts a box's wait.
+
+    Returns:
+        A new table with one row per block and push of `beliefs`, sorted by block
+        and push time. Its columns are the block identity columns, "push #", "push
+        times", "stay/switch", "pushed", "real best" and "believed best" (box
+        position labels), "real gap" and "believed gap".
+
+    Raises:
+        KeyError: If a block or a push of `beliefs` is not in `made`.
+    """
+    made_by_block = dict(tuple(made.groupby(BLOCK)))
+    labels = np.array([*BOX_POSITIONS, None], dtype=object)
+    tables = []
+    for key, block in beliefs.groupby(BLOCK):
+        of_block = made_by_block[key]
+        true = np.array(of_block["assigned schedules"].iloc[0], dtype=float)
+        shape = of_block["shape"].iloc[0]
+        possible, numbers, times, before, _ = _by_push(block)
+
+        # A push at one of these times is the push being decided, so it has not
+        # restarted its box's wait yet.
+        waited = _waited(of_block, times, counting_a_push_then=False)
+        real = reward_probability(waited, true, shape)
+        believed = _believed(before, waited, possible, shape)
+        real_best, believed_best = _best(real), _best(believed)
+        row = np.arange(len(times))
+        unknown = (real_best == -1) | (believed_best == -1)
+        described = of_block.set_index("push #").loc[numbers]
+        tables.append(
+            pd.DataFrame(
+                {
+                    **dict(zip(BLOCK, key)),
+                    "push #": numbers,
+                    "push times": times,
+                    "stay/switch": described["stay/switch"].to_numpy(),
+                    "pushed": described["box position label"].to_numpy(),
+                    "real best": labels[real_best],
+                    "believed best": labels[believed_best],
+                    "real gap": np.where(
+                        unknown, np.nan, real[row, real_best] - real[row, believed_best]
+                    ),
+                    "believed gap": np.where(
+                        unknown,
+                        np.nan,
+                        believed[row, believed_best] - believed[row, real_best],
+                    ),
+                }
+            )
+        )
+    return pd.concat(tables, ignore_index=True)
+
+
+def best_box_disagreements(best):
+    """Say which side the subject went with where the two best boxes differ.
+
+    A disagreement is a push at which the subject switched boxes and the real best
+    box and the believed best box are two different boxes. A push at the same box
+    again is left out: that box had just been emptied and is neither side's best.
+    So is a push at which either side has no best box.
+
+    The gap is how much better the chosen box was than the other side's best box,
+    by the side the subject went with: the real gap where it chose the real best
+    box and the believed gap where it chose the believed best. It is missing where
+    the subject chose the third box.
+
+    Args:
+        best: The table from `best_boxes`.
+
+    Returns:
+        A new table with one row per disagreement, in the order of `best`. Its
+        columns are the block identity columns, "push #", "push times", "chose
+        real" and "chose believed" (whether the pushed box was that side's best)
+        and "gap".
+    """
+    differ = (
+        (best["stay/switch"] == "switch")
+        & best["real best"].notna()
+        & best["believed best"].notna()
+        & (best["real best"] != best["believed best"])
+    )
+    rows = best[differ]
+    chose_real = rows["pushed"] == rows["real best"]
+    chose_believed = rows["pushed"] == rows["believed best"]
+    gap = np.select(
+        [chose_real, chose_believed],
+        [rows["real gap"], rows["believed gap"]],
+        default=np.nan,
+    )
+    return rows[[*BLOCK, "push #", "push times"]].assign(
+        **{"chose real": chose_real, "chose believed": chose_believed, "gap": gap}
+    )
+
+
 def availability_belief(belief, waited, shape):
     """Extend a belief over assignments to whether a reward waits at each position.
 
@@ -454,28 +812,16 @@ def reward_availability(beliefs, pushes, times):
         true = tuple(made["assigned schedules"].iloc[0])
         shape = made["shape"].iloc[0]
 
-        # One row per push and one column per assignment, in the block's order.
-        block = block.sort_values("push times", kind="stable")
-        possible = block.drop_duplicates(BOX_POSITIONS)[BOX_POSITIONS].to_numpy()
-        n_possible = len(possible)
-        after = block["after"].to_numpy().reshape(-1, n_possible)
-        start = block["before"].to_numpy()[:n_possible]
-        counted = block["push times"].to_numpy()[::n_possible]
+        possible, _, counted, before, after = _by_push(block)
         # The belief at each time: row 0 is the starting belief.
-        held = np.vstack([start, after])[np.searchsorted(counted, times, side="right")]
+        held = np.vstack([before[:1], after])[
+            np.searchsorted(counted, times, side="right")
+        ]
+        waited = _waited(made, times, counting_a_push_then=True)
+        available = _believed(held, waited, possible, shape)
 
         boxes = box_by_position(true)
         for position, label in enumerate(BOX_POSITIONS):
-            at_position = np.sort(
-                made.loc[made["box position"] == position, "push times"].to_numpy()
-            )
-            # The last push at this position at or before each time, or the start.
-            last = np.concatenate([[0.0], at_position])[
-                np.searchsorted(at_position, times, side="right")
-            ]
-            waiting = reward_probability(
-                (times - last)[:, None], possible[:, position], shape
-            )
             tables.append(
                 pd.DataFrame(
                     {
@@ -484,7 +830,7 @@ def reward_availability(beliefs, pushes, times):
                         "box position label": label,
                         "box": boxes[position],
                         "schedule": true[position],
-                        "reward available": (held * waiting).sum(axis=1),
+                        "reward available": available[:, position],
                     }
                 )
             )

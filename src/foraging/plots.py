@@ -359,6 +359,55 @@ def draw_subject_means(rows, ax, column):
     return handles
 
 
+def draw_subject_table(rows, ax):
+    """Draw a table with a row for each subject, in the subject's colours.
+
+    The first column is the subject's initial on its shade and the others are the
+    row's cells on its fill, under a grey header with the column names. The axes
+    themselves are hidden.
+
+    Args:
+        rows: One row per subject, with a "subject" column and one column per
+            column of the table, holding the text of each cell.
+        ax: The `Axes` to draw on.
+
+    Returns:
+        The `matplotlib.table.Table` that was drawn.
+
+    Raises:
+        KeyError: If `rows` lacks the "subject" column, or has a subject that is
+            not in `SUBJECT_SHADE`.
+        ValueError: If a subject has more than one row.
+    """
+    _require_columns(rows, ["subject"])
+    if rows["subject"].duplicated().any():
+        raise ValueError("a subject has more than one row")
+
+    columns = [name for name in rows if name != "subject"]
+    table = ax.table(
+        cellText=[
+            [subject[0].upper(), *cells]
+            for subject, *cells in rows[["subject", *columns]].itertuples(index=False)
+        ],
+        colLabels=["subject", *columns],
+        loc="center",
+        cellLoc="center",
+    )
+    for (row, column), cell in table.get_celld().items():
+        cell.set_edgecolor("white")
+        cell.set_linewidth(2)
+        if row == 0:
+            cell.set_facecolor("#f2f2f2")
+            cell.set_text_props(color="0.3", fontweight="bold")
+        elif column == 0:
+            cell.set_facecolor(SUBJECT_SHADE[rows["subject"].iloc[row - 1]])
+            cell.set_text_props(color="white", fontweight="bold")
+        else:
+            cell.set_facecolor(SUBJECT_FILL[rows["subject"].iloc[row - 1]])
+    ax.axis("off")
+    return table
+
+
 # How the line of each pair of boxes is told apart where colour is the subject's.
 # A pair's means are drawn once per style in its list: fast vs slow is a cross at
 # every sixth window and a small open circle halfway between, with no line.
@@ -424,23 +473,64 @@ def draw_pair_means(rows, ax):
     return handles
 
 
-def _draw_mean_band(rows, ax, column, shade, fill, styles=({},)):
+def draw_belief_choices(rows, ax):
+    """Draw how often a box is pushed against the belief that it is each box.
+
+    The x axis is the belief, from 0 to 1, that a box is the fast, the medium or the
+    slow one, and the y axis is the share of the times the box was then pushed. Each
+    believed box has a thick line with a dot at every value, in that box's shade,
+    over a semi-transparent band of the share plus and minus one standard error in
+    its fill. The colour is the box the belief is about, not the box a position
+    really is.
+
+    Args:
+        rows: The shares of one subject from `choice_shares`: one row per believed
+            box and belief, with columns "believed box", "belief", "pushed", which
+            is the share pushed, and "pushed sem", its standard error.
+        ax: The `Axes` to draw on.
+
+    Returns:
+        A dict from box label to a legend handle for the belief that a box is that
+        one: its line.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+        ValueError: If a believed box has more than one row at a belief.
+    """
+    _require_columns(rows, ["believed box", "belief", "pushed", "pushed sem"])
+    if rows.duplicated(["believed box", "belief"]).any():
+        raise ValueError("a believed box has more than one row at a belief")
+
+    marked = dict(marker="o", markersize=4)
+    for box, of_box in rows.groupby("believed box", observed=True):
+        _draw_mean_band(
+            of_box, ax, "pushed", BOX_SHADE[box], BOX_FILL[box], [marked], x="belief"
+        )
+    ax.set_xlim(0, 1)
+    return {
+        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **marked)
+        for box in BOX_LABELS
+    }
+
+
+def _draw_mean_band(rows, ax, column, shade, fill, styles=({},), x="window centre"):
     """Draw one line of means over the band of its standard error.
 
     Args:
-        rows: One row per window, with columns "window centre", `column` and
-            `column` followed by " sem".
+        rows: One row per value of `x`, with columns `x`, `column` and `column`
+            followed by " sem".
         ax: The `Axes` to draw on.
         column: The column holding the means.
         shade: The line's colour.
         fill: The band's colour.
         styles: The means are drawn once for each of these, with it as keywords of
             `Axes.plot`. Defaults to one solid line.
+        x: The column holding each mean's place on the x axis.
     """
-    rows = rows.sort_values("window centre")
+    rows = rows.sort_values(x)
     mean, sem = rows[column], rows[f"{column} sem"]
     ax.fill_between(
-        rows["window centre"],
+        rows[x],
         mean - sem,
         mean + sem,
         color=fill,
@@ -449,9 +539,7 @@ def _draw_mean_band(rows, ax, column, shade, fill, styles=({},)):
         zorder=1,
     )
     for style in styles:
-        ax.plot(
-            rows["window centre"], mean, color=shade, linewidth=2, zorder=2, **style
-        )
+        ax.plot(rows[x], mean, color=shade, linewidth=2, zorder=2, **style)
 
 
 # The pale backgrounds of the pushes that the reward rule rewards and does not.
@@ -527,6 +615,58 @@ def draw_reward_intervals(rows, ax, limit):
         box: Line2D([], [], color=BOX_SHADE[box], linestyle="none", marker="o")
         for box in BOX_LABELS
     }
+
+
+# How opaque an open circle is. It has less ink than a filled point, so it is
+# drawn less faint than `POINT_ALPHA`.
+OPEN_POINT_ALPHA = 0.6
+
+
+def draw_reward_expectations(rows, ax):
+    """Draw each push at its believed reward probability and its real one.
+
+    The x axis is the reward probability the observer expected at the push and the
+    y axis is the real one, both from 0 to 1 at the same scale. On the dashed line
+    of unity the two are equal. Above it the box was more likely to pay than the
+    observer thought, and below it less. A push is a small open circle in its box's
+    shade, drawn in a shuffled order, the same on every call, so that no box lies
+    on top of the others.
+
+    Args:
+        rows: One row per push, with columns "box", "reward probability" and
+            "believed reward probability".
+        ax: The `Axes` to draw on.
+
+    Returns:
+        A dict from box label to a legend handle for that box: an open circle.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+    """
+    probabilities = ["believed reward probability", "reward probability"]
+    _require_columns(rows, ["box", *probabilities])
+
+    ax.plot([0, 1], [0, 1], color="0.25", linewidth=1, linestyle="--", zorder=1)
+    rows = rows.sample(frac=1, random_state=0)
+    ax.scatter(
+        *(rows[column] for column in probabilities),
+        s=12,
+        facecolors="none",
+        edgecolors=[BOX_SHADE[box] for box in rows["box"]],
+        linewidths=0.8,
+        alpha=OPEN_POINT_ALPHA,
+        zorder=2,
+    )
+
+    ax.set(xlim=(0, 1), ylim=(0, 1), aspect="equal")
+    circle = dict(
+        linestyle="none",
+        marker="o",
+        markersize=5,
+        markeredgewidth=0.8,
+        markerfacecolor="none",
+    )
+    return {box: Line2D([], [], color=BOX_SHADE[box], **circle) for box in BOX_LABELS}
 
 
 def draw_matching(rows, means, ax):
