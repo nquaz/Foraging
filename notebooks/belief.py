@@ -42,7 +42,6 @@ def _():
         draw_probabilities,
         draw_push_outcomes,
         draw_pushes_raster,
-        draw_rates,
         draw_reward_expectations,
         draw_subject_means,
         draw_subject_table,
@@ -68,7 +67,6 @@ def _():
         draw_probabilities,
         draw_push_outcomes,
         draw_pushes_raster,
-        draw_rates,
         draw_reward_expectations,
         draw_subject_means,
         draw_subject_table,
@@ -314,12 +312,12 @@ def _(identity_beliefs, means_over_blocks, monkey_beliefs, sliding_means):
 
 
 @app.cell
-def _(draw_rates, mean_identities, plt):
+def _(draw_box_means, mean_identities, plt):
     _fig, _axes = plt.subplots(
         1, 3, figsize=(14, 4.2), sharey=True, layout="constrained"
     )
     for _ax, (_subject, _of_subject) in zip(_axes, mean_identities.groupby("subject")):
-        _handles = draw_rates(_of_subject, _ax, "identified")
+        _handles = draw_box_means(_of_subject, _ax, "identified")
         _ax.set_title(
             _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
         )
@@ -558,7 +556,9 @@ def _(
 def _(draw_box_means, plt, time_away):
     _fig, _axes = plt.subplots(1, 3, figsize=(13, 4.4), layout="constrained")
     for _ax, (_subject, _of_subject) in zip(_axes, time_away.groupby("subject")):
-        _handles = draw_box_means(_of_subject, _ax, "time away", x="believed schedule")
+        _handles = draw_box_means(
+            _of_subject, _ax, "time away", x="believed schedule", dots=True
+        )
         _ax.set_title(
             _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
         )
@@ -602,7 +602,7 @@ def _(draw_box_means, means_by_range, plt, returns):
             _row, _of_reliability.groupby("subject")
         ):
             _handles = draw_box_means(
-                _of_subject, _ax, "time away", x="believed schedule"
+                _of_subject, _ax, "time away", x="believed schedule", dots=True
             )
             _ax.set_title(
                 _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
@@ -677,7 +677,9 @@ def _(away_by_identity, draw_box_means, plt, pushed_by_identity):
     _rows = {"time away": away_by_identity, "pushed": pushed_by_identity}
     for _row, (_column, _means) in zip(_axes, _rows.items()):
         for _ax, (_subject, _of_subject) in zip(_row, _means.groupby("subject")):
-            _handles = draw_box_means(_of_subject, _ax, _column, x="identified")
+            _handles = draw_box_means(
+                _of_subject, _ax, _column, x="identified", dots=True
+            )
             _ax.set_title(
                 _subject[0].upper(), loc="left", x=0.008, color="0.6", fontsize="medium"
             )
@@ -764,7 +766,6 @@ def _(
     draw_box_means,
     draw_probabilities,
     draw_push_outcomes,
-    draw_rates,
     draw_subject_means,
     example_end,
     example_outcomes,
@@ -857,7 +858,7 @@ def _(
         _c, _d, _e = [], [], []
         for _column, _subject in enumerate(_subjects):
             _ax = _fig.add_subplot(_grid[2, _column], sharey=_c[0] if _c else None)
-            draw_rates(
+            draw_box_means(
                 mean_identities[mean_identities["subject"] == _subject],
                 _ax,
                 "identified",
@@ -872,6 +873,7 @@ def _(
                 _ax,
                 "pushed",
                 x="identified",
+                dots=True,
             )
             _ax.set(xlim=(1 / 3, 1), ylim=(0, 0.6))
             _d.append(_ax)
@@ -882,6 +884,7 @@ def _(
                 _ax,
                 "time away",
                 x="identified",
+                dots=True,
             )
             _ax.set(xlim=(1 / 3, 1))
             _e.append(_ax)

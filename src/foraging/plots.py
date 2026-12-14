@@ -287,35 +287,43 @@ def draw_pushes_raster(rows, ax):
 BAND_ALPHA = 0.6
 
 
-def draw_rates(rows, ax, column):
-    """Draw each box's mean of a column over time, with its standard error.
+def draw_box_means(rows, ax, column, x="window centre", dots=False):
+    """Draw each box's mean of a column over time or against another column.
 
-    The x axis is the time of each window's centre. For each box, a thick line in its
-    shade joins the means, over a semi-transparent band of the mean plus and minus
-    one standard error in its fill.
+    The x axis is `x`, by default the time of each window's centre. For each box, a
+    thick line in its shade joins the means, over a semi-transparent band of the
+    mean plus and minus one standard error in its fill. With `dots`, the line also
+    has a dot at every value, as for means of values binned into ranges.
 
     Args:
-        rows: One row per box and window, all from one subject, with columns "box",
-            "window centre", `column`, which is the mean over blocks, and
-            `column` followed by " sem", which is its standard error.
+        rows: One row per box and value of `x`, all from one subject, with columns
+            "box", `x`, `column`, which is the mean, and `column` followed by
+            " sem", which is its standard error. Such rows are `sliding_rates` or
+            `sliding_means` averaged over blocks, or `means_by_range`.
         ax: The `Axes` to draw on.
         column: The column holding the means, such as a rate.
+        x: The column holding each mean's place on the x axis. Defaults to
+            "window centre".
+        dots: Whether to put a dot at every mean. Defaults to False.
 
     Returns:
-        A dict from box label to a legend handle for that box: its line.
+        A dict from box label to a legend handle for that box: its line, with a dot
+        if `dots`.
 
     Raises:
         KeyError: If `rows` lacks one of the columns.
-        ValueError: If a box has more than one row at a window centre.
+        ValueError: If a box has more than one row at a value of `x`.
     """
-    _require_columns(rows, ["box", "window centre", column, f"{column} sem"])
-    if rows.duplicated(["box", "window centre"]).any():
-        raise ValueError("a box has more than one row at a window centre")
+    _require_columns(rows, ["box", x, column, f"{column} sem"])
+    if rows.duplicated(["box", x]).any():
+        raise ValueError(f"a box has more than one row at a value of {x}")
 
+    style = dict(marker="o", markersize=4) if dots else {}
     for box, at_box in rows.groupby("box", observed=True):
-        _draw_mean_band(at_box, ax, column, BOX_SHADE[box], BOX_FILL[box])
+        _draw_mean_band(at_box, ax, column, BOX_SHADE[box], BOX_FILL[box], [style], x=x)
     return {
-        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2) for box in BOX_LABELS
+        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **style)
+        for box in BOX_LABELS
     }
 
 
@@ -508,43 +516,6 @@ def draw_belief_choices(rows, ax):
             of_box, ax, "pushed", BOX_SHADE[box], BOX_FILL[box], [marked], x="belief"
         )
     ax.set_xlim(0, 1)
-    return {
-        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **marked)
-        for box in BOX_LABELS
-    }
-
-
-def draw_box_means(rows, ax, column, x):
-    """Draw each box's mean of a column against another, with its standard error.
-
-    For each box, a thick line with a dot at every value joins the means, in the
-    box's shade, over a semi-transparent band of the mean plus and minus one
-    standard error in its fill.
-
-    Args:
-        rows: One row per box and value of `x`, as `means_by_range` returns them:
-            with columns "box", `x`, `column`, which is the mean, and `column`
-            followed by " sem".
-        ax: The `Axes` to draw on.
-        column: The column holding the means.
-        x: The column holding each mean's place on the x axis.
-
-    Returns:
-        A dict from box label to a legend handle for that box: its line.
-
-    Raises:
-        KeyError: If `rows` lacks one of the columns.
-        ValueError: If a box has more than one row at a value of `x`.
-    """
-    _require_columns(rows, ["box", x, column, f"{column} sem"])
-    if rows.duplicated(["box", x]).any():
-        raise ValueError(f"a box has more than one row at a value of {x}")
-
-    marked = dict(marker="o", markersize=4)
-    for box, of_box in rows.groupby("box", observed=True):
-        _draw_mean_band(
-            of_box, ax, column, BOX_SHADE[box], BOX_FILL[box], [marked], x=x
-        )
     return {
         box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **marked)
         for box in BOX_LABELS
