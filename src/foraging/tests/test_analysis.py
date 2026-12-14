@@ -5,7 +5,9 @@ import pandas as pd
 import pytest
 
 from foraging.analysis import (
+    box_returns,
     box_shares,
+    means_by_range,
     means_over_blocks,
     sliding_means,
     sliding_rates,
@@ -251,3 +253,93 @@ def test_means_over_blocks_give_the_mean_and_its_standard_error():
     # 2 ** 0.5. Marco has one block in the window, so his has none.
     assert means["value sem"].iloc[:2].tolist() == pytest.approx([1.0, 0.0])
     assert np.isnan(means["value sem"].iloc[2])
+
+
+def test_means_by_range_average_a_column_in_each_range_of_another():
+    rows = pd.DataFrame(
+        {
+            "subject": "dylan",
+            "believed": [15.0, 16.0, 16.5, 16.9, 17.0, 19.0, 14.0, 20.0],
+            "wait": [1.0, 2.0, 3.0, 4.0, 10.0, 30.0, 99.0, 99.0],
+        }
+    )
+
+    means = means_by_range(
+        rows, "wait", over="believed", by=["subject"], edges=[15, 17, 19]
+    )
+
+    assert list(means) == ["subject", "believed", "wait", "wait sem", "rows"]
+    # The ranges are 15 to 17, without 17, and 17 to 19, with 19. The values at
+    # 14 and at 20 are outside them.
+    assert means["believed"].tolist() == [16.0, 18.0]
+    assert means["rows"].tolist() == [4, 2]
+    assert means["wait"].tolist() == [2.5, 20.0]
+    # The standard error of 10 and 30 is their standard deviation, 200 ** 0.5,
+    # over 2 ** 0.5.
+    assert means["wait sem"].iloc[1] == pytest.approx(10.0)
+
+
+def test_means_by_range_give_a_share_for_a_column_of_true_and_false():
+    rows = pd.DataFrame(
+        {
+            "subject": "dylan",
+            "belief": [0.0, 0.09, 0.1, 0.95, 1.0],
+            "pushed": [True, False, True, True, False],
+        }
+    )
+
+    shares = means_by_range(
+        rows, "pushed", over="belief", by=["subject"], edges=np.linspace(0, 1, 11)
+    )
+
+    assert shares["belief"].tolist() == pytest.approx([0.05, 0.15, 0.95])
+    assert shares["pushed"].tolist() == [0.5, 1.0, 0.5]
+    assert shares["pushed sem"].iloc[0] == pytest.approx(0.5)
+
+
+def test_means_by_range_raise_for_edges_out_of_order_or_a_missing_value():
+    rows = pd.DataFrame(
+        {"subject": "dylan", "believed": [15.0, 16.0], "wait": [1.0, 2.0]}
+    )
+
+    with pytest.raises(ValueError, match="increasing"):
+        means_by_range(rows, "wait", over="believed", by=["subject"], edges=[19, 17])
+    with pytest.raises(ValueError, match="1 rows have no"):
+        means_by_range(
+            rows.assign(wait=[1.0, np.nan]),
+            "wait",
+            over="believed",
+            by=["subject"],
+            edges=[15, 17],
+        )
+
+
+def test_sliding_means_average_apart_the_sets_that_by_names():
+    rows = measured_block(1, [(1.0, 2.0), (4.0, 4.0), (1.0, 10.0)]).assign(
+        box=["fast", "fast", "slow"]
+    )
+
+    means = sliding_means(rows, ["value"], end=10, by=["box"], width=10)
+
+    assert list(means) == [*BLOCK, "box", "window centre", "pushes", "value"]
+    assert means["box"].tolist() == ["fast", "slow"]
+    assert means["pushes"].tolist() == [2, 1]
+    assert means["value"].tolist() == [3.0, 10.0]
+
+
+def test_box_returns_are_the_switches_to_a_box_pushed_before():
+    pushes = pd.DataFrame(
+        {
+            "push #": [1, 2, 3, 4, 5],
+            "stay/switch": ["stay", "switch", "switch", "stay", "switch"],
+            "push # by box": [1, 1, 2, 3, 2],
+            "push intervals": [5.0, 8.0, 12.0, 1.0, 150.0],
+        }
+    )
+
+    # Push 1 starts the block and push 2 is the first at its box. Push 4 is at
+    # the same box as push 3.
+    returns = box_returns(pushes)
+    assert returns["push #"].tolist() == [3, 5]
+    assert returns["time away"].tolist() == [12.0, 150.0]
+    assert box_returns(pushes, longest=120)["push #"].tolist() == [3]

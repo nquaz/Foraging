@@ -287,6 +287,45 @@ def belief_measures(beliefs):
     )
 
 
+def identity_beliefs(beliefs):
+    """Give the probability that each box is taken for the box it is, per push.
+
+    The fast box is identified under an assignment when the assignment gives the
+    position that really has the fastest schedule that schedule, and likewise the
+    medium and the slow box. The probability is the sum over those assignments of
+    their probability just after the push. With three schedules it is one third
+    when the observer knows nothing and 1 when it is sure of the box.
+
+    Args:
+        beliefs: The table from `assignment_beliefs`.
+
+    Returns:
+        A new table with one row per block, push and box, sorted by block, push
+        time and box. Its columns are the block identity columns, "push #", "push
+        times", "box" (the label the box really has) and "identified" (the
+        probability).
+    """
+    push = [*BLOCK, "push #", "push times"]
+    tables = []
+    for _, block in beliefs.groupby(BLOCK):
+        true = block.loc[block["true assignment"], BOX_POSITIONS].iloc[0]
+        for position, box in zip(BOX_POSITIONS, box_by_position(tuple(true))):
+            given = block["after"] * (block[position] == true[position])
+            tables.append(
+                block[push]
+                .assign(box=box, identified=given)
+                .groupby([*push, "box"])["identified"]
+                .sum()
+                .reset_index()
+            )
+    return (
+        pd.concat(tables, ignore_index=True)
+        .astype({"box": BOX})
+        .sort_values([*BLOCK, "push times", "box"], kind="stable")
+        .reset_index(drop=True)
+    )
+
+
 # The pairs of boxes, named by their labels, as in "fast vs slow".
 PAIRS = [f"{first} vs {second}" for first, second in combinations(BOX_LABELS, 2)]
 
@@ -389,6 +428,33 @@ def schedule_beliefs(beliefs):
     ].reset_index(drop=True)
 
 
+def believed_schedules(beliefs):
+    """Give the schedule the observer expects of each box position, push by push.
+
+    The believed schedule of a position is the mean of the block's schedules by the
+    probability, just before the push, that the position has each. It is the
+    shortest schedule when the observer is sure the position is the fast box, the
+    longest when it is sure it is the slow one, and in between when it is unsure.
+
+    Args:
+        beliefs: The table from `assignment_beliefs`.
+
+    Returns:
+        A new table with one row per block, push and box position, sorted in that
+        order by push time. Its columns are the block identity columns, "push #",
+        "push times", "box position label", "box" (the label the position really
+        has) and "believed schedule" (in seconds).
+    """
+    rows = schedule_beliefs(beliefs)
+    at_a_push = [*BLOCK, "push #", "push times", "box position label", "box"]
+    return (
+        rows.assign(**{"believed schedule": rows["before"] * rows["schedule"]})
+        .groupby(at_a_push, sort=False, observed=True)["believed schedule"]
+        .sum()
+        .reset_index()
+    )
+
+
 def choice_beliefs(beliefs, pushes):
     """Pair what the observer believed of each box with whether it was pushed next.
 
@@ -446,39 +512,8 @@ def choice_beliefs(beliefs, pushes):
     ]
 
 
-def choice_shares(choices, by, n_ranges=10):
-    """Give how often a box was pushed in each range of the belief about it.
-
-    The beliefs from 0 to 1 are cut into `n_ranges` equal ranges. A range holds the
-    beliefs from its lower edge up to, but not including, its upper edge, and the
-    last one also holds a belief of 1. Every row of `choices` counts once in its
-    belief's range, as pushed or not, so the share pools the pushes of every block.
-    Its standard error treats them as independent.
-
-    Args:
-        choices: The table from `choice_beliefs`.
-        by: The columns that identify a set of shares, such as "subject".
-        n_ranges: How many ranges to cut the beliefs into.
-
-    Returns:
-        A new table with one row per combination of `by`, believed box and range
-        that has a row, sorted in that order. Its columns are those of `by`,
-        "believed box", "belief" (the middle of the range), "pushed" (the share of
-        the rows that were pushed) and "pushed sem" (its standard error).
-    """
-    width = 1 / n_ranges
-    in_range = np.clip((choices["belief"] // width).astype(int), 0, n_ranges - 1)
-    return (
-        choices.assign(belief=(in_range + 0.5) * width)
-        .groupby([*by, "believed box", "belief"], observed=True)["pushed"]
-        .agg(["mean", "sem"])
-        .reset_index()
-        .rename(columns={"mean": "pushed", "sem": "pushed sem"})
-    )
-
-
 def reward_expectations(beliefs, pushes):
-    """Compare the reward probability the observer expects at each push with the real one.
+    """Compare the reward probability the observer expects at a push with the real one.
 
     The real reward probability of a push is the `reward_probability` of the time
     its box had waited under the schedule the box really has. The visual cue shows

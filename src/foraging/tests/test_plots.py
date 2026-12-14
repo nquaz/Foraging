@@ -21,7 +21,9 @@ from foraging.plots import (
     SUBJECT_SHADE,
     UNREWARDED_TINT,
     draw_belief_choices,
+    draw_box_means,
     draw_matching,
+    draw_mistaken_box_means,
     draw_pair_means,
     draw_probabilities,
     draw_push_outcomes,
@@ -622,3 +624,89 @@ def test_belief_choices_raise_for_a_missing_column_or_two_rows_at_a_belief():
         draw_belief_choices(belief_choices().drop(columns="pushed sem"), agg_axes())
     with pytest.raises(ValueError, match="more than one row"):
         draw_belief_choices(pd.concat([belief_choices()] * 2), agg_axes())
+
+
+def box_means():
+    """A mean and its standard error for two boxes at two believed schedules."""
+    return pd.DataFrame(
+        {
+            "box": pd.Categorical(["fast", "fast", "slow", "slow"], dtype=BOX),
+            "believed schedule": [16.0, 18.0, 16.0, 18.0],
+            "wait": [10.0, 12.0, 14.0, 15.0],
+            "wait sem": 1.0,
+        }
+    )
+
+
+def test_box_means_draw_a_marked_line_over_a_standard_error_band_for_each_box():
+    rows = box_means()
+    ax = agg_axes()
+    handles = draw_box_means(
+        rows.sample(frac=1, random_state=0), ax, "wait", x="believed schedule"
+    )
+
+    lines = {(to_hex(line.get_color()), *line.get_ydata()) for line in ax.lines}
+    assert lines == {(BOX_SHADE["fast"], 10.0, 12.0), (BOX_SHADE["slow"], 14.0, 15.0)}
+    assert all(list(line.get_xdata()) == [16.0, 18.0] for line in ax.lines)
+    assert all(line.get_marker() == "o" for line in ax.lines)
+    bands = {}
+    for band in ax.collections:
+        y = band.get_paths()[0].vertices[:, 1]
+        bands[to_hex(band.get_facecolor()[0])] = (y.min(), y.max())
+    assert bands == {BOX_FILL["fast"]: (9.0, 13.0), BOX_FILL["slow"]: (13.0, 16.0)}
+    assert {box: to_hex(line.get_color()) for box, line in handles.items()} == BOX_SHADE
+
+
+def test_box_means_raise_for_a_missing_column_or_two_rows_at_a_value():
+    with pytest.raises(KeyError, match="wait sem"):
+        draw_box_means(
+            box_means().drop(columns="wait sem"),
+            agg_axes(),
+            "wait",
+            x="believed schedule",
+        )
+    with pytest.raises(ValueError, match="more than one row"):
+        draw_box_means(
+            pd.concat([box_means()] * 2), agg_axes(), "wait", x="believed schedule"
+        )
+
+
+def mistaken_means():
+    """A mean and its standard error for a box taken for each of the two others."""
+    return pd.DataFrame(
+        {
+            "box": pd.Categorical(["fast"] * 4, dtype=BOX),
+            "believed box": pd.Categorical(
+                ["medium", "medium", "slow", "slow"], dtype=BOX
+            ),
+            "mistaken": [0.4, 0.6, 0.4, 0.6],
+            "wait": [10.0, 12.0, 14.0, 15.0],
+            "wait sem": 1.0,
+        }
+    )
+
+
+def test_mistaken_box_means_draw_a_line_per_box_and_box_it_is_taken_for():
+    ax = agg_axes()
+    boxes, believed = draw_mistaken_box_means(
+        mistaken_means().sample(frac=1, random_state=0), ax, "wait", x="mistaken"
+    )
+
+    assert all(to_hex(line.get_color()) == BOX_SHADE["fast"] for line in ax.lines)
+    drawn = {line.get_linestyle(): list(line.get_ydata()) for line in ax.lines}
+    assert drawn == {"--": [10.0, 12.0], ":": [14.0, 15.0]}
+    assert all(list(line.get_xdata()) == [0.4, 0.6] for line in ax.lines)
+    assert {box: to_hex(line.get_color()) for box, line in boxes.items()} == BOX_SHADE
+    assert [line.get_linestyle() for line in believed.values()] == ["-", "--", ":"]
+
+    with pytest.raises(ValueError, match="two rows"):
+        draw_mistaken_box_means(
+            pd.concat([mistaken_means()] * 2), agg_axes(), "wait", x="mistaken"
+        )
+    with pytest.raises(KeyError, match="believed box"):
+        draw_mistaken_box_means(
+            mistaken_means().drop(columns="believed box"),
+            agg_axes(),
+            "wait",
+            x="mistaken",
+        )

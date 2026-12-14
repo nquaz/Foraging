@@ -11,10 +11,11 @@ from foraging.belief import (
     assignments,
     availability_belief,
     belief_measures,
+    believed_schedules,
     best_box_disagreements,
     best_boxes,
     choice_beliefs,
-    choice_shares,
+    identity_beliefs,
     order_beliefs,
     reward_availability,
     reward_expectations,
@@ -575,39 +576,67 @@ def test_best_box_disagreements_keep_the_switches_where_the_two_bests_differ():
     assert np.isnan(disagreements["gap"].iloc[2])
 
 
-def test_choice_shares_pool_the_rows_in_each_range_of_belief():
-    choices = pd.DataFrame(
-        {
-            "subject": "dylan",
-            "believed box": pd.Categorical(["fast"] * 5 + ["slow"], dtype=BOX),
-            "belief": [0.0, 0.09, 0.1, 0.95, 1.0, 0.95],
-            "pushed": [True, False, True, True, False, False],
-        }
+def test_identity_beliefs_sum_the_assignments_that_give_a_box_its_own_schedule():
+    # NW really has the fast schedule, S the medium one and NE the slow one.
+    pushes = block(
+        1, [(10.0, 2, 10.0, True), (14.0, 1, 14.0, False)], schedules=(21.0, 35.0, 15.0)
+    )
+    beliefs = assignment_beliefs(pushes)
+
+    identified = identity_beliefs(beliefs)
+
+    assert list(identified) == [*BLOCK, "push #", "push times", "box", "identified"]
+    assert identified["push #"].tolist() == [1] * 3 + [2] * 3
+    assert identified["box"].tolist() == BOX_LABELS * 2
+    assert identified["box"].dtype == BOX
+    last = beliefs[beliefs["push #"] == 2]
+    expected = [
+        last.loc[last["NW"] == 15.0, "after"].sum(),
+        last.loc[last["S"] == 21.0, "after"].sum(),
+        last.loc[last["NE"] == 35.0, "after"].sum(),
+    ]
+    after_second = identified[identified["push #"] == 2].set_index("box")["identified"]
+    assert after_second.tolist() == pytest.approx(expected)
+    # A reward at the fast box and none at the slow one both help to place them.
+    assert (after_second[["fast", "slow"]] > 1 / 3).all()
+
+
+def test_identity_beliefs_are_one_third_for_a_belief_that_knows_nothing():
+    beliefs = assignment_beliefs(block(1, [(10.0, 0, 10.0, True)]))
+    beliefs["after"] = beliefs["before"]
+
+    assert identity_beliefs(beliefs)["identified"].tolist() == pytest.approx(
+        [1 / 3] * 3
     )
 
-    shares = choice_shares(choices, by=["subject"])
 
-    assert list(shares) == ["subject", "believed box", "belief", "pushed", "pushed sem"]
-    assert shares["believed box"].tolist() == ["fast", "fast", "fast", "slow"]
-    # The ranges are 0 to 0.1, 0.1 to 0.2 and so on, each without its upper edge,
-    # except that the last holds a belief of 1.
-    assert shares["belief"].tolist() == pytest.approx([0.05, 0.15, 0.95, 0.95])
-    assert shares["pushed"].tolist() == [0.5, 1.0, 0.5, 0.0]
-    # The standard error of one pushed and one not is 0.5.
-    assert shares["pushed sem"].iloc[0] == pytest.approx(0.5)
-
-
-def test_choice_shares_take_the_number_of_ranges():
-    choices = pd.DataFrame(
-        {
-            "subject": "dylan",
-            "believed box": pd.Categorical(["fast"] * 4, dtype=BOX),
-            "belief": [0.1, 0.4, 0.6, 0.9],
-            "pushed": [True, False, True, True],
-        }
+def test_believed_schedules_are_the_schedules_averaged_by_the_belief():
+    # NE really has the fast schedule, S the medium one and NW the slow one.
+    pushes = block(
+        1, [(10.0, 1, 10.0, True), (14.0, 2, 14.0, False)], schedules=(21.0, 15.0, 35.0)
     )
+    beliefs = assignment_beliefs(pushes)
 
-    shares = choice_shares(choices, by=["subject"], n_ranges=2)
+    believed = believed_schedules(beliefs)
 
-    assert shares["belief"].tolist() == [0.25, 0.75]
-    assert shares["pushed"].tolist() == [0.5, 1.0]
+    assert list(believed) == [
+        *BLOCK,
+        "push #",
+        "push times",
+        "box position label",
+        "box",
+        "believed schedule",
+    ]
+    assert believed["push #"].tolist() == [1] * 3 + [2] * 3
+    assert believed["box position label"].tolist() == BOX_POSITIONS * 2
+    assert believed["box"].tolist() == ["medium", "fast", "slow"] * 2
+    # Before the first push every schedule is equally likely at every position.
+    assert believed["believed schedule"].iloc[:3].tolist() == pytest.approx(
+        [(15 + 21 + 35) / 3] * 3
+    )
+    # Before the second, the reward at NE has made a short schedule likelier
+    # there.
+    left = beliefs[beliefs["push #"] == 2]
+    at_ne = (left["before"] * left["NE"]).sum()
+    assert believed["believed schedule"].iloc[4] == pytest.approx(at_ne)
+    assert at_ne < (15 + 21 + 35) / 3

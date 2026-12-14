@@ -62,7 +62,7 @@ def sliding_rates(pushes, width=60.0, step=10.0):
     return pd.concat(tables, ignore_index=True).astype({"box": BOX})
 
 
-def sliding_means(rows, columns, end, width=60.0, step=10.0):
+def sliding_means(rows, columns, end, by=(), width=60.0, step=10.0):
     """Average per-push values in a window sliding through each block.
 
     A window holds the pushes at or after its start and before its end. The first
@@ -71,22 +71,26 @@ def sliding_means(rows, columns, end, width=60.0, step=10.0):
     in it: a mean is of the pushes there are, and a window without one has none.
 
     Args:
-        rows: One row per push, with the block identity columns, "push times" and
-            `columns`.
+        rows: One row per push, or per push and each combination of `by`, with the
+            block identity columns, "push times" and `columns`.
         columns: The columns to average.
         end: Where the last window may end, in seconds on the block's clock.
+        by: Columns that split a block's rows into sets averaged apart, such as
+            "box" where a push has a row for every box.
         width: The length of a window, in seconds.
         step: How far each window starts after the previous one, in seconds.
 
     Returns:
-        A new table with one row per block and window with a push, sorted in that
-        order. Its columns are the block identity columns, "window centre" (seconds
-        since the start of the block), "pushes" (how many are in the window) and
-        `columns`, each holding the mean over those pushes.
+        A new table with one row per block, combination of `by` and window with a
+        push, sorted in that order. Its columns are the block identity columns,
+        those of `by`, "window centre" (seconds since the start of the block),
+        "pushes" (how many are in the window) and `columns`, each holding the mean
+        over those pushes.
     """
     starts = step * np.arange(max(int((end - width) // step) + 1, 0))
+    identity = [*BLOCK, *by]
     tables = []
-    for key, block in rows.groupby(BLOCK):
+    for key, block in rows.groupby(identity, observed=True):
         times = block["push times"].to_numpy()
         # One row per window and one column per push.
         inside = (times >= starts[:, None]) & (times < starts[:, None] + width)
@@ -96,7 +100,7 @@ def sliding_means(rows, columns, end, width=60.0, step=10.0):
         tables.append(
             pd.DataFrame(
                 {
-                    **dict(zip(BLOCK, key)),
+                    **dict(zip(identity, key)),
                     "window centre": (starts + width / 2)[filled],
                     "pushes": count[filled],
                     **dict(zip(columns, (sums / count[filled, None]).T)),
@@ -127,6 +131,76 @@ def means_over_blocks(rows, columns, by):
         name if kind in ("mean", "") else f"{name} sem" for name, kind in means.columns
     ]
     return means
+
+
+def means_by_range(rows, column, over, by, edges):
+    """Average a column in each range of another, with the standard error.
+
+    A range holds the values of `over` from one edge up to, but not including, the
+    next, and the last range also holds the last edge. A row outside the edges is
+    left out. Every row counts once, so the mean pools the rows of every block,
+    and its standard error treats them as independent.
+
+    Args:
+        rows: One row per value, with the columns of `by`, `over` and `column`.
+        column: The column to average.
+        over: The column that is cut into ranges.
+        by: The columns that identify a set of ranges, such as "subject" and "box".
+        edges: The edges of the ranges, in increasing order.
+
+    Returns:
+        A new table with one row per combination of `by` and range that has a row,
+        sorted in that order. Its columns are those of `by`, `over` (the middle of
+        the range), `column` (the mean), `column` followed by " sem" (its standard
+        error, missing for a single row) and "rows" (how many values of `column`
+        the range holds).
+
+    Raises:
+        ValueError: If the edges are not in increasing order, or a row has no value
+            of `over` or of `column`.
+    """
+    edges = np.asarray(edges, dtype=float)
+    if not (np.diff(edges) > 0).all():
+        raise ValueError("the edges are not in increasing order")
+    missing = rows[[over, column]].isna().any(axis=1).sum()
+    if missing:
+        raise ValueError(f"{missing} rows have no {over} or no {column}")
+    in_range = np.searchsorted(edges, rows[over], side="right") - 1
+    in_range[rows[over] == edges[-1]] = len(edges) - 2
+    inside = (in_range >= 0) & (in_range < len(edges) - 1)
+    middles = (edges[:-1] + edges[1:]) / 2
+    values = rows[inside].assign(**{over: middles[in_range[inside]]})
+    grouped = values.groupby([*by, over], observed=True)[column]
+    return pd.DataFrame(
+        {
+            column: grouped.mean(),
+            f"{column} sem": grouped.sem(),
+            "rows": grouped.count(),
+        }
+    ).reset_index()
+
+
+def box_returns(pushes, longest=None):
+    """Pick out the pushes at which a subject returned to a box from another one.
+
+    A return is a push at a box when the push before it in the block was at a
+    different box. A box's first push in a block is not one, since the box was not
+    pushed before. The time away is the time since the box was last pushed.
+
+    Args:
+        pushes: One row per push, with "stay/switch", "push # by box" and "push
+            intervals", as `load_data` computed them from every push made.
+        longest: The longest time away to keep, in seconds. Defaults to keeping
+            every return.
+
+    Returns:
+        The rows of `pushes` that are returns, in their order, with a new column
+        "time away" (seconds).
+    """
+    returned = (pushes["stay/switch"] == "switch") & (pushes["push # by box"] > 1)
+    if longest is not None:
+        returned &= pushes["push intervals"] <= longest
+    return pushes[returned].assign(**{"time away": pushes["push intervals"]})
 
 
 def box_shares(pushes):

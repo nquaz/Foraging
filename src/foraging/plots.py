@@ -288,7 +288,7 @@ BAND_ALPHA = 0.6
 
 
 def draw_rates(rows, ax, column):
-    """Draw each box's mean of a rate column over time, with its standard error.
+    """Draw each box's mean of a column over time, with its standard error.
 
     The x axis is the time of each window's centre. For each box, a thick line in its
     shade joins the means, over a semi-transparent band of the mean plus and minus
@@ -299,7 +299,7 @@ def draw_rates(rows, ax, column):
             "window centre", `column`, which is the mean over blocks, and
             `column` followed by " sem", which is its standard error.
         ax: The `Axes` to draw on.
-        column: The column holding the mean rates.
+        column: The column holding the means, such as a rate.
 
     Returns:
         A dict from box label to a legend handle for that box: its line.
@@ -484,9 +484,10 @@ def draw_belief_choices(rows, ax):
     really is.
 
     Args:
-        rows: The shares of one subject from `choice_shares`: one row per believed
-            box and belief, with columns "believed box", "belief", "pushed", which
-            is the share pushed, and "pushed sem", its standard error.
+        rows: The shares of one subject from `means_by_range`: one row per
+            believed box and belief, with columns "believed box", "belief",
+            "pushed", which is the share pushed, and "pushed sem", its standard
+            error.
         ax: The `Axes` to draw on.
 
     Returns:
@@ -511,6 +512,98 @@ def draw_belief_choices(rows, ax):
         box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **marked)
         for box in BOX_LABELS
     }
+
+
+def draw_box_means(rows, ax, column, x):
+    """Draw each box's mean of a column against another, with its standard error.
+
+    For each box, a thick line with a dot at every value joins the means, in the
+    box's shade, over a semi-transparent band of the mean plus and minus one
+    standard error in its fill.
+
+    Args:
+        rows: One row per box and value of `x`, as `means_by_range` returns them:
+            with columns "box", `x`, `column`, which is the mean, and `column`
+            followed by " sem".
+        ax: The `Axes` to draw on.
+        column: The column holding the means.
+        x: The column holding each mean's place on the x axis.
+
+    Returns:
+        A dict from box label to a legend handle for that box: its line.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+        ValueError: If a box has more than one row at a value of `x`.
+    """
+    _require_columns(rows, ["box", x, column, f"{column} sem"])
+    if rows.duplicated(["box", x]).any():
+        raise ValueError(f"a box has more than one row at a value of {x}")
+
+    marked = dict(marker="o", markersize=4)
+    for box, of_box in rows.groupby("box", observed=True):
+        _draw_mean_band(
+            of_box, ax, column, BOX_SHADE[box], BOX_FILL[box], [marked], x=x
+        )
+    return {
+        box: Line2D([], [], color=BOX_SHADE[box], linewidth=2, **marked)
+        for box in BOX_LABELS
+    }
+
+
+# How the line of each box a belief is about is told apart where colour is the box
+# a position really is.
+BELIEVED_STYLE = {
+    "fast": dict(linestyle="-"),
+    "medium": dict(linestyle="--"),
+    "slow": dict(linestyle=":"),
+}
+
+
+def draw_mistaken_box_means(rows, ax, column, x):
+    """Draw each box's mean of a column against a belief that it is another box.
+
+    A box can be taken for either of the two others, so each box has two lines: in
+    the shade of the box it really is and in the line style of the box it is taken
+    for (`BELIEVED_STYLE`). Each line has a dot at every value and lies over a
+    semi-transparent band of the mean plus and minus one standard error in the
+    box's fill.
+
+    Args:
+        rows: One row per box, believed box and value of `x`, as `means_by_range`
+            returns them: with columns "box", "believed box", `x`, `column`, which
+            is the mean, and `column` followed by " sem".
+        ax: The `Axes` to draw on.
+        column: The column holding the means.
+        x: The column holding each mean's place on the x axis.
+
+    Returns:
+        A tuple (boxes, believed) of legend handles. `boxes` maps each box label to
+        a solid line in its shade. `believed` maps each box label to a line in a
+        neutral colour and that box's style.
+
+    Raises:
+        KeyError: If `rows` lacks one of the columns.
+        ValueError: If a box and believed box have more than one row at a value of
+            `x`.
+    """
+    _require_columns(rows, ["box", "believed box", x, column, f"{column} sem"])
+    if rows.duplicated(["box", "believed box", x]).any():
+        raise ValueError(f"a box and believed box have two rows at a value of {x}")
+
+    pairs = rows.groupby(["box", "believed box"], observed=True)
+    for (box, believed), of_pair in pairs:
+        style = dict(marker="o", markersize=4, **BELIEVED_STYLE[believed])
+        _draw_mean_band(
+            of_pair, ax, column, BOX_SHADE[box], BOX_FILL[box], [style], x=x
+        )
+    return (
+        {box: Line2D([], [], color=BOX_SHADE[box], linewidth=2) for box in BOX_LABELS},
+        {
+            box: Line2D([], [], color="0.25", linewidth=2, **BELIEVED_STYLE[box])
+            for box in BOX_LABELS
+        },
+    )
 
 
 def _draw_mean_band(rows, ax, column, shade, fill, styles=({},), x="window centre"):
